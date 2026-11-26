@@ -1,18 +1,25 @@
-# архивы и бинарники, которые мы не коммитим
+# archives & binaries we don't commit
 *.tar.gz
 *.zip
+*.7z
 
-# распакованные сборки scrcpy (тяжёлые, качаются отдельно)
+# unpacked scrcpy builds
 scrcpy-linux-*/
+scrcpy-win*/
 scrcpy/
 
-# логи
+# logs
 *.log
+*.log.err
 
-# мусор ОС
+# OS junk
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# секреты / локальные настройки
+# secrets / local overrides
 .env
 .env.local
+
+# powershell
+*.ps1.bak
