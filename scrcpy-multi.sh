@@ -6,12 +6,11 @@
 set -euo pipefail
 
 readonly SELF="$(basename "$0")"
-readonly VERSION="1.2.0"
+readonly VERSION="2.1.1"
 readonly INSTALL_DIR="$HOME/.local/bin"
 readonly INSTALL_NAME="scrcpy-multi"
 readonly LOG_DIR="${TMPDIR:-/tmp}"
 
-# ── ui ────────────────────────────────────────────────────────────────
 R=$'\033[0m'; B=$'\033[1m'; DIM=$'\033[2m'
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; CYN=$'\033[36m'; MAG=$'\033[35m'
 
@@ -26,22 +25,45 @@ banner() {
     cat <<'EOF'
     ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
     █  scrcpy-multi  ·  wireless android  █
-    █  mirror driver                v1.2.0 █
+    █  mirror driver                v2.1.1 █
     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 EOF
     printf '%s\n\n' "$R"
+}
+
+show_controls() {
+    printf '\n%s─── controls ───%s\n' "$DIM" "$R"
+    printf '  another terminal:\n'
+    printf '    %sscrcpy-multi --stop%s         kill all sessions\n'            "$CYN" "$R"
+    printf '    %sscrcpy-multi --logs [N]%s     tail logs (N = session number)\n' "$CYN" "$R"
+    printf '    %sscrcpy-multi --list%s         list detected devices\n'         "$CYN" "$R"
+    printf '    %sscrcpy-multi --watch%s        auto-launch on plug-in\n'        "$CYN" "$R"
+    printf '    %sscrcpy-multi --pair%s         pair new device (Android 11+)\n' "$CYN" "$R"
+    printf '\n  inside scrcpy window:\n'
+    printf '    Ctrl+H  Home        Ctrl+B  Back        Ctrl+S  Recent\n'
+    printf '    Ctrl+P  Screen off  Ctrl+O  Black+keep  Ctrl+R  Rotate\n'
+    printf '    Alt+F   Fullscreen  Ctrl+Q  Close       Ctrl+V  Paste\n'
+    printf '%s─────────────────%s\n\n' "$DIM" "$R"
+    printf '\n  %smodifier:%s MOD = Alt (default) or Super. Use Ctrl only after --shortcut-mod=lctrl\n' "$YEL" "$R"
+    printf '  %spairing:%s scrcpy-multi --pair  (Android 11+ wireless debugging)\n' "$YEL" "$R"
 }
 
 usage() {
     cat <<EOF
 ${B}usage${R}: $SELF [flag]
 
-  (none)      scan devices, promote USB → Wi-Fi, launch scrcpy
-  --install   symlink self into ~/.local/bin and add to PATH if needed
-  --list      list detected devices and exit
-  --stop      kill all running scrcpy sessions
-  --help      this text
-  --version   print version
+  (none)                scan devices, promote USB → Wi-Fi, launch
+  --forget              clear local ADB keys & stop server (full reset)
+  --pair                pair new device via wireless debugging (Android 11+)
+                        use with adb-wifi-qr or adbqr for QR code in terminal
+  --connect <IP:PORT>   connect to wireless-debugging address
+  --watch [N]           watch mode: auto-launch when new device appears (N sec, default 3)
+  --logs [N]            tail logs (all, or specific session N)
+  --list                list detected devices
+  --stop                kill all running scrcpy sessions
+  --install             symlink self into ~/.local/bin and add to PATH
+  --help                this text
+  --version             print version
 
 ${B}env${R}:
   SCRCPY_BIN         path to scrcpy binary (default: auto-detect)
@@ -49,11 +71,7 @@ ${B}env${R}:
   SCRCPY_BITRATE     video bitrate (default: 4M)
 
 ${B}requirements${R}:
-  adb                android-tools / android-platform-tools
-  scrcpy             >=1.22 (2.0+ recommended; static build auto-downloaded)
-  curl               used by auto-download of static scrcpy
-  bash >= 4.2        for mapfile / declare -A
-
+  adb (android-tools), scrcpy >=1.22, curl, bash >=4.2
 ${B}supported pm${R}: apt-get · dnf · pacman · zypper
 EOF
 }
@@ -71,20 +89,13 @@ pkg_install() {
 
 need() {
     local bin=$1 pkg=${2:-$1}
-    if command -v "$bin" &>/dev/null; then
-        ok "$bin"
-    else
-        warn "$bin missing → install $pkg"
-        pkg_install "$pkg" || die "install $pkg failed"
+    if command -v "$bin" &>/dev/null; then ok "$bin"
+    else warn "$bin missing → install $pkg"; pkg_install "$pkg" || die "install $pkg failed"
     fi
 }
 
 locate_scrcpy() {
-    # 1. explicit override
-    if [[ -n "${SCRCPY_BIN:-}" && -x "$SCRCPY_BIN" ]]; then
-        echo "$SCRCPY_BIN"; return 0
-    fi
-    # 2. static builds (v2+) in common places — priority over $PATH
+    if [[ -n "${SCRCPY_BIN:-}" && -x "$SCRCPY_BIN" ]]; then echo "$SCRCPY_BIN"; return 0; fi
     local d
     for d in \
         "$HOME"/scrcpy/scrcpy-linux-*/scrcpy \
@@ -95,20 +106,13 @@ locate_scrcpy() {
     do
         [[ -x "$d" ]] && { echo "$d"; return 0; }
     done
-    # 3. whatever's in PATH (may be old apt build)
-    if command -v scrcpy &>/dev/null; then
-        command -v scrcpy; return 0
-    fi
+    if command -v scrcpy &>/dev/null; then command -v scrcpy; return 0; fi
     return 1
 }
 
 ensure_scrcpy() {
-    if SCRCPY=$(locate_scrcpy); then
-        ok "scrcpy → $SCRCPY"
-        return
-    fi
-    warn "scrcpy not found"
-    warn "downloading static build from GitHub releases"
+    if SCRCPY=$(locate_scrcpy); then ok "scrcpy → $SCRCPY"; return; fi
+    warn "scrcpy not found — downloading static build"
     local arch url tmp d
     arch=$(uname -m)
     case "$arch" in
@@ -135,58 +139,41 @@ scrcpy_version() {
     "$SCRCPY" --version 2>/dev/null \
         | awk 'NR==1 {for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+/) {print $i; exit}}'
 }
-
-version_ge() {
-    # version_ge A B → success if A >= B
-    printf '%s\n%s\n' "$2" "$1" | sort -V -C
-}
+version_ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
 
 scrcpy_flags() {
-    local ver
-    ver=$(scrcpy_version)
-    [[ -z "$ver" ]] && ver="0.0.0"
-
+    local ver; ver=$(scrcpy_version); [[ -z "$ver" ]] && ver="0.0.0"
     local -a f=()
     version_ge "$ver" "1.22" && f+=(--no-audio)
     f+=(--max-size="${SCRCPY_MAX_SIZE:-1280}")
-
     if version_ge "$ver" "2.0"; then
         f+=(--video-bit-rate="${SCRCPY_BITRATE:-4M}")
     else
         f+=(--bit-rate="${SCRCPY_BITRATE:-4M}")
     fi
-
+    [[ -n "${SCRCPY_SHORTCUT_MOD:-}" ]] && f+=(--shortcut-mod="${SCRCPY_SHORTCUT_MOD}")
     printf '%s\n' "${f[@]}"
 }
-
-# legacy alias
-extra_flags() { scrcpy_flags; }
 
 # ── devices ───────────────────────────────────────────────────────────
 wlan_ip_of() {
     adb -s "$1" shell ip route 2>/dev/null \
         | awk '/wlan/ {for(i=1;i<=NF;i++) if($i=="src"){print $(i+1);exit}}'
 }
-
 list_usb()  { adb devices | awk 'NR>1 && $2=="device" && $1 !~ /:/ {print $1}'; }
 list_wifi() { adb devices | awk 'NR>1 && $2=="device" && $1 ~  /:/  {print $1}'; }
 
-# echoes "<ip>:5555" on stdout; ALL logs go to stderr — MUST stay clean
 promote_usb() {
     local s=$1 ip
     ip=$(wlan_ip_of "$s")
-    if [[ -z "$ip" ]]; then
-        warn "$s: no wlan ip (not on wifi?)" >&2
-        return 1
-    fi
+    if [[ -z "$ip" ]]; then warn "$s: no wlan ip" >&2; return 1; fi
     log "promote $s → $ip:5555" >&2
     adb -s "$s" tcpip 5555 &>/dev/null || true
     sleep 0.7
-    adb connect "$ip:5555" &>/dev/null || { warn "adb connect $ip failed" >&2; return 1; }
+    adb connect "$ip:5555" &>/dev/null || { warn "connect $ip failed" >&2; return 1; }
     echo "$ip:5555"
 }
 
-# echoes "<ip>:5555" on stdout; logs to stderr
 gateway_probe() {
     local gw
     gw=$(ip route 2>/dev/null | awk '/default/ {print $3; exit}')
@@ -200,57 +187,35 @@ collect_targets() {
     local usb=() wifi=() tgt=()
     mapfile -t usb  < <(list_usb)
     mapfile -t wifi < <(list_wifi)
-
     local s w t existing_ip dup
     for s in "${usb[@]}"; do
-        if w=$(promote_usb "$s"); then
-            tgt+=("$w")
-        fi
+        w=$(promote_usb "$s" 2>/dev/null) && tgt+=("$w")
     done
-
-    # merge already-connected wifi targets, skip ones we just promoted
     for w in "${wifi[@]}"; do
-        existing_ip="${w%:*}"
-        [[ -z "$existing_ip" ]] && continue
+        existing_ip="${w%:*}"; [[ -z "$existing_ip" ]] && continue
         dup=0
-        for t in "${tgt[@]}"; do
-            [[ "${t%:*}" == "$existing_ip" ]] && { dup=1; break; }
-        done
+        for t in "${tgt[@]}"; do [[ "${t%:*}" == "$existing_ip" ]] && { dup=1; break; }; done
         (( dup == 0 )) && tgt+=("$w")
     done
-
     if [[ ${#tgt[@]} -eq 0 ]]; then
-        if w=$(gateway_probe); then
-            tgt+=("$w")
-        fi
+        w=$(gateway_probe) && tgt+=("$w")
     fi
-
-    declare -A seen=()
-    local out=() d
-    for d in "${tgt[@]}"; do
-        [[ -n "${seen[$d]:-}" ]] && continue
-        seen[$d]=1
-        out+=("$d")
-    done
+    declare -A seen=(); local out=() d
+    for d in "${tgt[@]}"; do [[ -n "${seen[$d]:-}" ]] && continue; seen[$d]=1; out+=("$d"); done
     (( ${#out[@]} == 0 )) && return 1
     printf '%s\n' "${out[@]}"
 }
 
 # ── launch ────────────────────────────────────────────────────────────
 launch_all() {
-    local pids=() i=0 dev logf pid ver
+    local pids=() i=0 dev logf ver
     local -a extra=()
-    while IFS= read -r line; do
-        [[ -n "$line" ]] && extra+=("$line")
-    done < <(scrcpy_flags)
+    while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(scrcpy_flags)
 
     ver=$(scrcpy_version)
-    if ! version_ge "${ver:-0}" "2.0"; then
-        warn "scrcpy ${ver:-unknown} < 2.0 — camera mode unavailable, mirror only"
-    fi
+    version_ge "${ver:-0}" "2.0" || warn "scrcpy $ver < 2.0 — camera mode unavailable"
 
     rm -f "$LOG_DIR/scrcpy-multi.pids"
-
     for dev in "$@"; do
         i=$((i+1))
         logf="$LOG_DIR/scrcpy-multi-$i.log"
@@ -260,31 +225,145 @@ launch_all() {
             --window-title "phone-$i" \
             ${extra[@]+"${extra[@]}"} \
             >"$logf" 2>&1 &
-        pid=$!
-        pids+=("$pid")
-        printf '%s %s\n' "$pid" "$logf" >> "$LOG_DIR/scrcpy-multi.pids"
+        pids+=("$!")
+        printf '%s %s\n' "$!" "$logf" >> "$LOG_DIR/scrcpy-multi.pids"
     done
-
     sleep 2
-
     local alive=0 k
     for k in "${!pids[@]}"; do
-        if ! kill -0 "${pids[$k]}" 2>/dev/null; then
+        if kill -0 "${pids[$k]}" 2>/dev/null; then
+            alive=$((alive+1))
+        else
             warn "session $((k+1)) DIED — log tail:"
             sed 's/^/    /' "$LOG_DIR/scrcpy-multi-$((k+1)).log" | tail -15 || true
-        else
-            alive=$((alive+1))
         fi
     done
-
     (( alive == 0 )) && die "all sessions died — see logs above"
-
     ok "$alive session(s) live"
-    ok "logs: $LOG_DIR/scrcpy-multi-N.log"
-    ok "kill: $INSTALL_NAME --stop  (или Ctrl-C)"
-
+    show_controls
     trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; exit 0' INT TERM
     wait
+}
+
+# ── watch mode ────────────────────────────────────────────────────────
+do_watch() {
+    local interval=${1:-3}
+
+    # сначала зависимости и scrcpy — $SCRCPY используется ниже
+    need adb
+    ensure_scrcpy
+
+    local -a extra=()
+    while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(scrcpy_flags)
+
+    declare -A active=()
+    local counter=0 w
+
+    trap 'printf "\n"; ok "watch stopped"; exit 0' INT TERM
+    log "watch mode — ${interval}s interval, ctrl-c to stop"
+    show_controls
+
+    while true; do
+        local -a current=() uniq=()
+        local s
+        for s in $(list_usb); do
+            w=$(promote_usb "$s" 2>/dev/null) && current+=("$w")
+        done
+        while IFS= read -r w; do [[ -n "$w" ]] && current+=("$w"); done < <(list_wifi)
+
+        declare -A seen=()
+        for w in "${current[@]}"; do
+            [[ -n "${seen[$w]:-}" ]] && continue
+            seen[$w]=1; uniq+=("$w")
+        done
+
+        for w in "${uniq[@]}"; do
+            if [[ -z "${active[$w]:-}" ]]; then
+                counter=$((counter+1))
+                ok "new device: $w  →  session $counter"
+                local logf="$LOG_DIR/scrcpy-multi-w$counter.log"
+                : > "$logf"
+                "$SCRCPY" -s "$w" \
+                    --window-title "phone-$counter" \
+                    ${extra[@]+"${extra[@]}"} \
+                    >"$logf" 2>&1 &
+                active[$w]=$!
+            fi
+        done
+
+        for w in "${!active[@]}"; do
+            local found=0 t
+            for t in "${uniq[@]}"; do [[ "$t" == "$w" ]] && { found=1; break; }; done
+            if (( found == 0 )); then
+                warn "gone: $w"
+                unset "active[$w]"
+            fi
+        done
+
+        sleep "$interval"
+    done
+}
+
+# ── pair / connect ────────────────────────────────────────────────────
+do_pair() {
+    log "wireless pairing (Android 11+)"
+    echo
+    warn "on the phone first:"
+    printf '    Settings → System → Developer options → Wireless debugging\n'
+    printf '    → Pair device with pairing code\n'
+    printf '    → оттуда возьми IP:PORT и 6-значный код\n'
+    echo
+    local endpoints
+    endpoints=$(adb mdns services 2>/dev/null | awk '/_adb-tls-pairing/ {print $NF}' || true)
+    if [[ -n "$endpoints" ]]; then
+        ok "mDNS discovered pairing endpoints:"
+        printf '%s\n' "$endpoints" | sed 's/^/    /'
+    else
+        warn "mDNS ничего не нашёл — введи вручную"
+    fi
+    echo
+    log "запускаю adb pair (интерактивно)"
+    if adb pair; then
+        ok "paired"
+        echo
+        warn "теперь возьми IP:PORT из раздела 'IP address & Port' на телефоне"
+        warn "и выполни:  $SELF --connect <IP:PORT>"
+    else
+        die "pairing failed"
+    fi
+}
+
+do_connect() {
+    local addr=$1
+    [[ -z "$addr" ]] && die "usage: $SELF --connect <IP>:<PORT>"
+    log "connecting to $addr"
+    adb connect "$addr" || die "connect failed"
+    ok "connected — run: $SELF"
+}
+
+# ── logs ──────────────────────────────────────────────────────────────
+do_logs() {
+    local n=${1:-}
+    if [[ -n "$n" ]]; then
+        local f="$LOG_DIR/scrcpy-multi-$n.log"
+        [[ -f "$f" ]] || die "no log for session $n (looked at $f)"
+        tail -f "$f"
+    else
+        shopt -s nullglob
+        local files=("$LOG_DIR"/scrcpy-multi-*.log)
+        shopt -u nullglob
+        (( ${#files[@]} == 0 )) && die "no logs yet"
+        tail -f "${files[@]}"
+    fi
+}
+# ── forget / clear adb keys ──────────────────────────────────────────
+do_forget() {
+    log "clearing local adb keys and stopping server"
+    rm -f "$HOME/.android/adbkey" "$HOME/.android/adbkey.pub"
+    adb kill-server &>/dev/null || true
+    ok "local ADB keys removed. Server stopped."
+    warn "to also revoke trust on the phone:"
+    printf '    Settings → System → Developer options → Revoke USB debugging authorizations\n'
 }
 
 # ── install ───────────────────────────────────────────────────────────
@@ -294,14 +373,12 @@ do_install() {
     mkdir -p "$INSTALL_DIR"
     ln -sf "$src" "$INSTALL_DIR/$INSTALL_NAME"
     ok "symlink: $INSTALL_DIR/$INSTALL_NAME → $src"
-
     if ! echo ":$PATH:" | grep -q ":$INSTALL_DIR:"; then
         warn "$INSTALL_DIR не в PATH"
         rc="$HOME/.bashrc"
         if ! grep -q 'local/bin' "$rc" 2>/dev/null; then
             printf 'export PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
-            ok "добавил в $rc"
-            ok "выполни: source $rc  (или перезайди)"
+            ok "добавил в $rc — выполни: source $rc"
         fi
     else
         ok "PATH уже содержит $INSTALL_DIR"
@@ -315,11 +392,14 @@ main() {
         -h|--help)    usage; exit 0 ;;
         -v|--version) printf '%s %s\n' "$SELF" "$VERSION"; exit 0 ;;
         --install)    do_install; exit 0 ;;
+        --pair)       need adb; adb start-server &>/dev/null || true; do_pair; exit 0 ;;
+        --connect)    shift; need adb; do_connect "${1:-}"; exit 0 ;;
+        --logs)       shift; do_logs "${1:-}"; exit 0 ;;
+        --watch)      shift; do_watch "${1:-3}"; exit 0 ;;
+        --forget)     need adb; do_forget; exit 0 ;;
         --stop)
             if [[ -f "$LOG_DIR/scrcpy-multi.pids" ]]; then
-                while read -r pid _; do
-                    kill "$pid" 2>/dev/null || true
-                done < "$LOG_DIR/scrcpy-multi.pids"
+                while read -r pid _; do kill "$pid" 2>/dev/null || true; done < "$LOG_DIR/scrcpy-multi.pids"
                 rm -f "$LOG_DIR/scrcpy-multi.pids"
                 ok "killed"
             else
@@ -345,23 +425,25 @@ main() {
     fi
     ensure_scrcpy
     command -v curl &>/dev/null || need curl
-
     adb start-server &>/dev/null || true
 
     log "scanning devices"
     local -a targets=()
-    while IFS= read -r line; do
-        [[ -n "$line" ]] && targets+=("$line")
-    done < <(collect_targets) || true
+    while IFS= read -r line; do [[ -n "$line" ]] && targets+=("$line"); done < <(collect_targets) || true
 
-    [[ ${#targets[@]} -eq 0 ]] && die "no devices found — подключи USB или зайди в хотспот телефона"
+    if [[ ${#targets[@]} -eq 0 ]]; then
+        warn "no devices found"
+        echo
+        warn "если телефон в режиме wireless debugging без USB — используй:"
+        printf '    %sscrcpy-multi --pair%s     (первое сопряжение)\n' "$CYN" "$R"
+        printf '    %sscrcpy-multi --connect <IP>:<PORT>%s\n' "$CYN" "$R"
+        echo
+        die "или подключи USB / зайди в хотспот телефона"
+    fi
 
     ok "targets (${#targets[@]}):"
     local i=0 t
-    for t in "${targets[@]}"; do
-        i=$((i+1))
-        printf '    %s[%d]%s %s\n' "$DIM" "$i" "$R" "$t"
-    done
+    for t in "${targets[@]}"; do i=$((i+1)); printf '    %s[%d]%s %s\n' "$DIM" "$i" "$R" "$t"; done
 
     launch_all "${targets[@]}"
 }
