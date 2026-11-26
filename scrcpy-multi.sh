@@ -54,6 +54,7 @@ ${B}usage${R}: $SELF [flag]
 
   (none)                scan devices, promote USB → Wi-Fi, launch
   --forget              clear local ADB keys & stop server (full reset)
+  --pair-qr             pair via QR code (Android 11+, needs adb-wifi-qr)
   --pair                pair new device via wireless debugging (Android 11+)
                         use with adb-wifi-qr or adbqr for QR code in terminal
   --connect <IP:PORT>   connect to wireless-debugging address
@@ -333,6 +334,30 @@ do_pair() {
     fi
 }
 
+# ── pair via QR (Android 11+) ─────────────────────────────────────────
+do_pair_qr() {
+    if ! command -v adb-wifi-qr &>/dev/null; then
+        warn "adb-wifi-qr не найден — установи: pip install adb-wifi-qr"
+        warn "или используй USB-промоушен: просто запусти $SELF без флагов"
+        return 1
+    fi
+
+    log "QR-спаривание (Android 11+)"
+    printf '\n  на телефоне:\n'
+    printf '    Settings → System → Developer options → Wireless debugging\n'
+    printf '    → Pair device with QR code → сканируй QR из терминала\n\n'
+
+    # --connect сразу подключает после спаривания
+    if adb-wifi-qr --connect; then
+        ok "спарено и подключено по QR"
+        return 0
+    else
+        warn "QR-спаривание не удалось (mDNS/сеть?)"
+        warn "fallback: подключи USB и запусти $SELF — скрипт сам переведёт на Wi-Fi"
+        return 1
+    fi
+}
+
 do_connect() {
     local addr=$1
     [[ -z "$addr" ]] && die "usage: $SELF --connect <IP>:<PORT>"
@@ -397,6 +422,7 @@ main() {
         --logs)       shift; do_logs "${1:-}"; exit 0 ;;
         --watch)      shift; do_watch "${1:-3}"; exit 0 ;;
         --forget)     need adb; do_forget; exit 0 ;;
+        --pair-qr)    need adb; do_pair_qr; exit $? ;;
         --stop)
             if [[ -f "$LOG_DIR/scrcpy-multi.pids" ]]; then
                 while read -r pid _; do kill "$pid" 2>/dev/null || true; done < "$LOG_DIR/scrcpy-multi.pids"

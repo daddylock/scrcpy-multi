@@ -21,5 +21,16 @@ desktop.ini
 .env
 .env.local
 
-# powershell
+# powershell backups
 *.ps1.bak
+
+# editors (vscode etc.)
+.vscode/
+*.code-workspace
+.history/
+*.swp
+*~
+
+# personal roadmap — НЕ для публики
+ideas.txt
+.ideas.txt
