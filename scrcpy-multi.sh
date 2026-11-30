@@ -6,7 +6,7 @@
 set -euo pipefail
 
 readonly SELF="$(basename "$0")"
-readonly VERSION="3.0.0"
+readonly VERSION="3.1.0"
 readonly INSTALL_DIR="$HOME/.local/bin"
 readonly INSTALL_NAME="scrcpy-multi"
 readonly LOG_DIR="${TMPDIR:-/tmp}"

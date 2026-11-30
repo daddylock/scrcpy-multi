@@ -13,7 +13,7 @@ banner() {
     cat <<'BANNER'
     ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
     █  scrcpy-multi  ·  wireless android  █
-    █  mirror driver                v3.0.0 █
+    █  mirror driver                v3.1.0 █
     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 BANNER
     printf '%s\n\n' "$R"
@@ -54,12 +54,14 @@ ${B}usage${R}: $SELF [flags]
   --per-device <serial>=<args>  custom scrcpy args for a specific device
 
 ${B}utilities${R}:
+  --paste-clip          push image from PC clipboard to /sdcard/Download/ on all devices
   --screenshot <dir>    take screenshot from all devices
   --push <local> <remote>   push file to all devices
   --pull <remote> <local>   pull file from all devices
   --install-apk <path>  install APK on all devices
   --list                list detected devices as a table
   --doctor              run environment diagnostics
+  --purge-deps          uninstall scrcpy, adb, xclip, etc. (for testing auto-install)
   --pair / --pair-qr    wireless pairing (Android 11+)
   --connect <IP:PORT>   connect to wireless-debugging address
   --watch [N]           watch mode: auto-launch when new device appears

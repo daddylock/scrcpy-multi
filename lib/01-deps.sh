@@ -11,7 +11,7 @@ pkg_install() {
 
 need() {
     local bin=$1 pkg=${2:-$1}
-    if command -v "$bin" &>/dev/null; then return 0;
+    if command -v "$bin" &>/dev/null; then ok "$bin"
     else warn "$bin missing → install $pkg"; pkg_install "$pkg" || die "install $pkg failed" $EXIT_ERR_DEP
     fi
 }
@@ -61,4 +61,29 @@ ensure_scrcpy() {
     SCRCPY="$HOME/scrcpy/$(basename "$d")/scrcpy"
     [[ -x "$SCRCPY" ]] || die "scrcpy binary missing after extract" $EXIT_ERR_DEP
     ok "scrcpy → $SCRCPY"
+}
+
+do_purge_deps() {
+    warn "This will remove scrcpy, adb, xclip, wmctrl, libnotify-bin, and curl."
+    read -rp "Are you sure? [y/N] " ans
+    [[ "$ans" =~ ^[Yy]$ ]] || return 0
+    
+    local pkgs=("scrcpy" "adb" "xclip" "wmctrl" "libnotify-bin" "curl")
+    local pm_cmd=""
+    
+    if command -v apt-get &>/dev/null; then
+        pm_cmd="sudo apt-get remove --purge -y"
+    elif command -v dnf &>/dev/null; then
+        pm_cmd="sudo dnf remove -y"
+    elif command -v pacman &>/dev/null; then
+        pm_cmd="sudo pacman -Rns --noconfirm"
+    else
+        die "unsupported package manager" $EXIT_ERR_DEP
+    fi
+    
+    for p in "${pkgs[@]}"; do
+        log "removing $p..."
+        $pm_cmd "$p" &>/dev/null || warn "failed to remove $p"
+    done
+    ok "dependencies purged (run scrcpy-multi to auto-install them again)"
 }

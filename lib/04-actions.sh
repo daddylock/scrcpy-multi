@@ -79,15 +79,54 @@ do_install_apk() {
     done
 }
 
+do_paste_clip() {
+    if [[ ${#TARGETS[@]} -eq 0 ]]; then
+        die "no devices connected" $EXIT_ERR_NO_DEVICE
+    fi
+
+    local tmp_img="/tmp/scrcpy-paste-$$.png"
+    log "reading image from clipboard..."
+
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        need wl-paste wl-clipboard
+        if ! wl-paste -t image/png > "$tmp_img" 2>/dev/null; then
+            rm -f "$tmp_img"
+            die "clipboard does not contain an image (or wl-paste failed)" $EXIT_ERR_DEP
+        fi
+    else
+        need xclip
+        if ! xclip -selection clipboard -t image/png -o > "$tmp_img" 2>/dev/null; then
+            rm -f "$tmp_img"
+            die "clipboard does not contain an image (or xclip failed)" $EXIT_ERR_DEP
+        fi
+    fi
+
+    if [[ ! -s "$tmp_img" ]]; then
+        rm -f "$tmp_img"
+        die "clipboard image is empty" $EXIT_ERR_DEP
+    fi
+
+    for dev in "${TARGETS[@]}"; do
+        local remote_path="/sdcard/Download/clip_$(date +%Y%m%d_%H%M%S).png"
+        log "pushing image to $dev:$remote_path"
+        if adb -s "$dev" push "$tmp_img" "$remote_path" >/dev/null 2>&1; then
+            ok "$dev: image saved to $remote_path"
+        else
+            warn "$dev: failed to push image"
+        fi
+    done
+    rm -f "$tmp_img"
+    ok "done. check /sdcard/Download/ on your devices"
+}
+
 # ── window grid ───────────────────────────────────────────────────────
 apply_grid() {
-    # ФИКС: Безопасная проверка (если переменной нет, будет 0)
     [[ "${SCRCPY_GRID:-0}" != "1" ]] && return 0
     
     if ! command -v wmctrl &>/dev/null; then warn "wmctrl missing, skipping grid layout"; return 1; fi
     
     log "applying window grid layout..."
-    sleep 2 # Ждем, пока scrcpy откроет окна
+    sleep 2
     
     local n=$1
     local cols=1 rows=1
@@ -127,7 +166,6 @@ launch_all() {
 
         log_stdout "spawn [$i] $dev  →  $logf"
         
-        # АВТО-РЕКОННЕКТ
         if [[ "${SCRCPY_RECONNECT:-0}" -eq 1 ]]; then
             (
                 while true; do
@@ -152,7 +190,6 @@ launch_all() {
 
     apply_grid "${#TARGETS[@]}"
 
-    # Если в профиле включен logs=1, открываем хвост первого лога
     if [[ "${PRINT_LOGS:-0}" -eq 1 ]]; then
         log "Tailing log for session 1 (ctrl-c stops all)"
         tail -f "$LOG_DIR/scrcpy-multi-1.log" &
@@ -161,7 +198,6 @@ launch_all() {
     ok "${#TARGETS[@]} session(s) live"
     show_controls
     
-    # ФИКС: Убиваем tail, scrcpy и чистим за собой
     trap 'pkill -P $$ tail 2>/dev/null || true; kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; exit 0' INT TERM
     wait
 }

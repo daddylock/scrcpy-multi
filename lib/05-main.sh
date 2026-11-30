@@ -20,11 +20,11 @@ main() {
     done
     load_config "$active_profile"
 
-    # Теперь парсим остальные аргументы (они переопределяют конфиг)
+    # Теперь парсим остальные аргументы
     i=0
     while (( i < ${#raw_args[@]} )); do
         case "${raw_args[$i]}" in
-            --profile)      i=$((i+2)) ;; # уже обработали
+            --profile)      i=$((i+2)) ;;
             --audio)        SCRCPY_AUDIO=1; i=$((i+1)) ;;
             --no-audio)     SCRCPY_AUDIO=0; i=$((i+1)) ;;
             --audio-source) SCRCPY_AUDIO_SOURCE="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
@@ -38,6 +38,8 @@ main() {
             --only)         only_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --exclude)      exclude_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --screenshot)   SCREENSHOT_DIR="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --paste-clip)   PASTE_CLIP=1; i=$((i+1)) ;;
+            --purge-deps)   PURGE_DEPS=1; i=$((i+1)) ;;
             --push)         PUSH_LOCAL="${raw_args[$((i+1))]:-}"; PUSH_REMOTE="${raw_args[$((i+2))]:-}"; i=$((i+3)) ;;
             --pull)         PULL_REMOTE="${raw_args[$((i+1))]:-}"; PULL_LOCAL="${raw_args[$((i+2))]:-}"; i=$((i+3)) ;;
             --install-apk)  APK_PATH="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
@@ -60,6 +62,7 @@ main() {
         --doctor)     do_doctor; exit $EXIT_OK ;;
         --list)       do_list; exit $EXIT_OK ;;
         --forget)     need adb; do_forget; exit $EXIT_OK ;;
+        --purge-deps) do_purge_deps; exit $EXIT_OK ;;
         --pair)       need adb; adb start-server &>/dev/null || true; do_pair; exit $EXIT_OK ;;
         --pair-qr)    need adb; do_pair_qr; exit $EXIT_OK ;;
         --connect)    shift; need adb; do_connect "${1:-}"; exit $EXIT_OK ;;
@@ -95,6 +98,7 @@ main() {
     [[ ${#filtered_targets[@]} -eq 0 ]] && die "no devices matched filters" $EXIT_ERR_NO_DEVICE
     TARGETS=("${filtered_targets[@]}")
 
+    if [[ "${PASTE_CLIP:-0}" -eq 1 ]]; then do_paste_clip; exit $EXIT_OK; fi
     if [[ -n "${SCREENSHOT_DIR:-}" ]]; then do_screenshot "$SCREENSHOT_DIR" "${TARGETS[@]}"; exit $EXIT_OK; fi
     if [[ -n "${PUSH_LOCAL:-}" ]]; then do_push "$PUSH_LOCAL" "$PUSH_REMOTE"; exit $EXIT_OK; fi
     if [[ -n "${PULL_REMOTE:-}" ]]; then do_pull "$PULL_REMOTE" "$PULL_LOCAL"; exit $EXIT_OK; fi
