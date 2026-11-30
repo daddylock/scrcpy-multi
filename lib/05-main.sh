@@ -28,6 +28,8 @@ main() {
             --audio)        SCRCPY_AUDIO=1; i=$((i+1)) ;;
             --no-audio)     SCRCPY_AUDIO=0; i=$((i+1)) ;;
             --audio-source) SCRCPY_AUDIO_SOURCE="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --keyboard)     SCRCPY_KEYBOARD="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --hwdec)        SCRCPY_HWDEC="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --fps)          PRINT_FPS=1; i=$((i+1)) ;;
             --grid)         SCRCPY_GRID=1; i=$((i+1)) ;;
             --reconnect)    SCRCPY_RECONNECT=1; i=$((i+1)) ;;

@@ -21,6 +21,8 @@ build_scrcpy_flags() {
     
     [[ -n "${SCRCPY_SHORTCUT_MOD:-}" ]] && f+=(--shortcut-mod="${SCRCPY_SHORTCUT_MOD}")
     [[ -n "${SCRCPY_MAX_FPS:-}" ]] && f+=(--max-fps="${SCRCPY_MAX_FPS}")
+    f+=(--keyboard="${SCRCPY_KEYBOARD:-uhid}")
+    [[ -n "${SCRCPY_HWDEC:-}" ]] && f+=(--hwdec="${SCRCPY_HWDEC}")
     
     if [[ -n "${SCRCPY_CODEC:-}" ]]; then
         version_ge "$ver" "2.0" && f+=(--video-codec="${SCRCPY_CODEC}") || warn "scrcpy $ver < 2.0 — --video-codec not supported" >&2
@@ -29,7 +31,6 @@ build_scrcpy_flags() {
 
     # RECORDING
     if [[ -n "${RECORD_PATH:-}" ]]; then
-        # Если в пути есть %d, scrcpy сам подставит индекс
         local out="${RECORD_PATH//%d/$serial}"
         f+=(--record="$out")
     fi

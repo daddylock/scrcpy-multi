@@ -11,10 +11,10 @@ die()        { printf '%s[x]%s %s\n' "$RED" "$R" "$*" >&2; exit "${2:-$EXIT_ERR_
 banner() {
     printf '%s' "$MAG"
     cat <<'BANNER'
-    ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-    █  scrcpy-multi  ·  wireless android   █
+    ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+    █  scrcpy-multi  ·  wireless android  █
     █  mirror driver                v3.0.0 █
-    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 BANNER
     printf '%s\n\n' "$R"
 }
@@ -22,7 +22,6 @@ BANNER
 show_controls() {
     printf '\n%s─── controls ───%s\n' "$DIM" "$R"
     printf '  another terminal:\n'
-    printf '  --profile <name>      load settings from config.ini (default: default)\n'
     printf '    %sscrcpy-multi --stop%s         kill all sessions\n'            "$CYN" "$R"
     printf '    %sscrcpy-multi --logs [N]%s     tail logs\n'                    "$CYN" "$R"
     printf '    %sscrcpy-multi --list%s         list detected devices\n'         "$CYN" "$R"
@@ -39,9 +38,12 @@ usage() {
 ${B}usage${R}: $SELF [flags]
 
   (none)                scan devices, promote USB → Wi-Fi, launch
+  --profile <name>      load settings from config.ini (default: default)
   --audio               enable audio forwarding (default: off)
   --no-audio            disable audio forwarding
   --audio-source <src>  output (default) | mic | playback
+  --keyboard <mode>     keyboard mode (sdk, uhid, disabled) - use uhid for cyrillic
+  --hwdec <mode>        hardware decode (auto, vaapi, disabled)
   --fps                 print actual FPS to the session log
   --grid                auto-tile windows (needs wmctrl)
   --reconnect           auto-reconnect dead sessions

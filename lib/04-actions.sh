@@ -40,8 +40,7 @@ do_screenshot() {
     local dir="${1:-.}"
     mkdir -p "$dir"
     local count=0
-    for dev in "$@"; do
-        [[ "$dev" == "$dir" ]] && continue
+    for dev in "${@:2}"; do
         count=$((count+1))
         local f="$dir/screen_${dev//[:\/]/_}_$(date +%s).png"
         log "screenshot from $dev → $f"
@@ -82,7 +81,9 @@ do_install_apk() {
 
 # ── window grid ───────────────────────────────────────────────────────
 apply_grid() {
-    [[ "$SCRCPY_GRID" != "1" ]] && return 0
+    # ФИКС: Безопасная проверка (если переменной нет, будет 0)
+    [[ "${SCRCPY_GRID:-0}" != "1" ]] && return 0
+    
     if ! command -v wmctrl &>/dev/null; then warn "wmctrl missing, skipping grid layout"; return 1; fi
     
     log "applying window grid layout..."
@@ -94,7 +95,6 @@ apply_grid() {
     (( n > 4 )) && cols=3
     rows=$(( (n + cols - 1) / cols ))
     
-    # Получаем разрешение экрана (грубо)
     local sw=$(xrandr | grep '*' | awk '{print $1}' | cut -d 'x' -f1 | head -1)
     local sh=$(xrandr | grep '*' | awk '{print $1}' | cut -d 'x' -f2 | head -1)
     local w=$(( sw / cols ))
@@ -152,19 +152,21 @@ launch_all() {
 
     apply_grid "${#TARGETS[@]}"
 
-    ok "${#TARGETS[@]} session(s) live"
-    show_controls
-        # Если в профиле включен logs=1, открываем хвост первого лога
+    # Если в профиле включен logs=1, открываем хвост первого лога
     if [[ "${PRINT_LOGS:-0}" -eq 1 ]]; then
         log "Tailing log for session 1 (ctrl-c stops all)"
-        # Запускаем tail в фоне, чтобы не блокировать wait
         tail -f "$LOG_DIR/scrcpy-multi-1.log" &
     fi
-    trap 'kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; exit 0' INT TERM
+
+    ok "${#TARGETS[@]} session(s) live"
+    show_controls
+    
+    # ФИКС: Убиваем tail, scrcpy и чистим за собой
+    trap 'pkill -P $$ tail 2>/dev/null || true; kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; exit 0' INT TERM
     wait
 }
 
-# ── watch & etc (без изменений) ───────────────────────────────────────
+# ── watch & etc ───────────────────────────────────────────────────────
 do_watch() {
     local interval=${1:-3}
     need adb; ensure_scrcpy
