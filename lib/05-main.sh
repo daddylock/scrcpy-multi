@@ -1,8 +1,11 @@
 # ── main ──────────────────────────────────────────────────────────────
 main() {
-    local only_pat=""
-    local exclude_pat=""
+    # Загружаем конфиг ПЕРЕД парсингом аргументов
+    load_config
+
+    local only_pat=""; local exclude_pat=""
     declare -gA PER_DEVICE_ARGS=()
+    declare -ga TARGETS=()
 
     local -a raw_args=("$@")
     local -a filtered_args=()
@@ -13,8 +16,16 @@ main() {
             --no-audio)     SCRCPY_AUDIO=0; i=$((i+1)) ;;
             --audio-source) SCRCPY_AUDIO_SOURCE="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --fps)          PRINT_FPS=1; i=$((i+1)) ;;
+            --grid)         SCRCPY_GRID=1; i=$((i+1)) ;;
+            --reconnect)    SCRCPY_RECONNECT=1; i=$((i+1)) ;;
+            --notify)       SCRCPY_NOTIFY=1; i=$((i+1)) ;;
+            --record)       RECORD_PATH="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --only)         only_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --exclude)      exclude_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --screenshot)   SCREENSHOT_DIR="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --push)         PUSH_LOCAL="${raw_args[$((i+1))]:-}"; PUSH_REMOTE="${raw_args[$((i+2))]:-}"; i=$((i+3)) ;;
+            --pull)         PULL_REMOTE="${raw_args[$((i+1))]:-}"; PULL_LOCAL="${raw_args[$((i+2))]:-}"; i=$((i+3)) ;;
+            --install-apk)  APK_PATH="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --scrcpy-args=*) SCRCPY_EXTRA_ARGS="${raw_args[$i]#*=}"; i=$((i+1)) ;;
             --scrcpy-args)   SCRCPY_EXTRA_ARGS="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --per-device)   
@@ -27,6 +38,7 @@ main() {
     done
     set -- "${filtered_args[@]}"
 
+    # Обработка простых команд без сканирования
     case "${1:-}" in
         -h|--help)    usage; exit $EXIT_OK ;;
         -v|--version) printf '%s %s\n' "$SELF" "$VERSION"; exit $EXIT_OK ;;
@@ -50,12 +62,13 @@ main() {
         *)  die "unknown flag: $1 (try --help)" $EXIT_ERR_DEP ;;
     esac
 
-    banner; log "checking dependencies"; need adb; ensure_scrcpy; adb start-server &>/dev/null || true
+    # Сканирование устройств для остальных команд
+    need adb; ensure_scrcpy; adb start-server &>/dev/null || true
     log "scanning devices"
     local -a targets=()
     while IFS= read -r line; do [[ -n "$line" ]] && targets+=("$line"); done < <(collect_targets) || true
 
-    [[ ${#targets[@]} -eq 0 ]] && die "no devices found — plug in USB or join phone's hotspot" $EXIT_ERR_NO_DEVICE
+    [[ ${#targets[@]} -eq 0 ]] && die "no devices found" $EXIT_ERR_NO_DEVICE
 
     local -a filtered_targets=()
     local t
@@ -66,11 +79,18 @@ main() {
         filtered_targets+=("$t")
     done
 
-    [[ ${#filtered_targets[@]} -eq 0 ]] && die "no devices matched --only/--exclude filters" $EXIT_ERR_NO_DEVICE
+    [[ ${#filtered_targets[@]} -eq 0 ]] && die "no devices matched filters" $EXIT_ERR_NO_DEVICE
+    TARGETS=("${filtered_targets[@]}")
 
-    ok "targets (${#filtered_targets[@]}):"
+    # Запуск экшенов с отфильтрованными устройствами
+    if [[ -n "${SCREENSHOT_DIR:-}" ]]; then do_screenshot "$SCREENSHOT_DIR" "${TARGETS[@]}"; exit $EXIT_OK; fi
+    if [[ -n "${PUSH_LOCAL:-}" ]]; then do_push "$PUSH_LOCAL" "$PUSH_REMOTE"; exit $EXIT_OK; fi
+    if [[ -n "${PULL_REMOTE:-}" ]]; then do_pull "$PULL_REMOTE" "$PULL_LOCAL"; exit $EXIT_OK; fi
+    if [[ -n "${APK_PATH:-}" ]]; then do_install_apk "$APK_PATH"; exit $EXIT_OK; fi
+
+    # Если ничего из вышеперечисленного - запускаем scrcpy
+    ok "targets (${#TARGETS[@]}):"
     local idx=0
-    for t in "${filtered_targets[@]}"; do idx=$((idx+1)); printf '    %s[%d]%s %s\n' "$DIM" "$idx" "$R" "$t"; done
-
-    launch_all "${filtered_targets[@]}"
+    for t in "${TARGETS[@]}"; do idx=$((idx+1)); printf '    %s[%d]%s %s\n' "$DIM" "$idx" "$R" "$t"; done
+    launch_all "${TARGETS[@]}"
 }

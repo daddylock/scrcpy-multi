@@ -11,7 +11,7 @@ pkg_install() {
 
 need() {
     local bin=$1 pkg=${2:-$1}
-    if command -v "$bin" &>/dev/null; then ok "$bin"
+    if command -v "$bin" &>/dev/null; then return 0;
     else warn "$bin missing → install $pkg"; pkg_install "$pkg" || die "install $pkg failed" $EXIT_ERR_DEP
     fi
 }
@@ -40,7 +40,6 @@ ensure_scrcpy() {
     arch=$(uname -m)
     api_url="https://api.github.com/repos/Genymobile/scrcpy/releases/latest"
     
-    # ФИКС: Динамически узнаем URL последней версии через GitHub API
     if [[ "$arch" == "x86_64" ]]; then
         url=$(curl -s "$api_url" | grep "browser_download_url.*linux-x86_64.tar.gz" | cut -d '"' -f 4)
     elif [[ "$arch" == "aarch64" ]]; then

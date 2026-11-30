@@ -10,9 +10,7 @@ build_scrcpy_flags() {
     local -a f=()
     local ver; ver=$(scrcpy_version); [[ -z "$ver" ]] && ver="0.0.0"
 
-    # ФИКС: Аудио (и --no-audio) появилось только в scrcpy 2.0
     version_ge "$ver" "2.0" && f+=(--no-audio)
-    
     f+=(--max-size="${SCRCPY_MAX_SIZE:-1280}")
     
     if version_ge "$ver" "2.0"; then
@@ -25,18 +23,19 @@ build_scrcpy_flags() {
     [[ -n "${SCRCPY_MAX_FPS:-}" ]] && f+=(--max-fps="${SCRCPY_MAX_FPS}")
     
     if [[ -n "${SCRCPY_CODEC:-}" ]]; then
-        if version_ge "$ver" "2.0"; then
-            f+=(--video-codec="${SCRCPY_CODEC}")
-        else
-            warn "scrcpy $ver < 2.0 — --video-codec not supported" >&2
-        fi
+        version_ge "$ver" "2.0" && f+=(--video-codec="${SCRCPY_CODEC}") || warn "scrcpy $ver < 2.0 — --video-codec not supported" >&2
     fi
-    
     [[ "${PRINT_FPS:-0}" -eq 1 ]] && f+=(--print-fps)
+
+    # RECORDING
+    if [[ -n "${RECORD_PATH:-}" ]]; then
+        # Если в пути есть %d, scrcpy сам подставит индекс
+        local out="${RECORD_PATH//%d/$serial}"
+        f+=(--record="$out")
+    fi
 
     local enable_audio="${SCRCPY_AUDIO:-0}"
     local audio_src="${SCRCPY_AUDIO_SOURCE:-output}"
-    
     if [[ "$enable_audio" -eq 1 ]]; then
         if version_ge "$ver" "2.0"; then
             local -a tmp=()
@@ -49,7 +48,6 @@ build_scrcpy_flags() {
         fi
     fi
 
-    # ФИКС: Безопасное разбиение на слова (без word splitting)
     if [[ -n "$serial" && -n "${PER_DEVICE_ARGS[$serial]:-}" ]]; then
         local -a dev_args
         read -ra dev_args <<< "${PER_DEVICE_ARGS[$serial]}"

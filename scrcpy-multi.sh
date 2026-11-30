@@ -6,7 +6,7 @@
 set -euo pipefail
 
 readonly SELF="$(basename "$0")"
-readonly VERSION="2.5.0"
+readonly VERSION="3.0.0"
 readonly INSTALL_DIR="$HOME/.local/bin"
 readonly INSTALL_NAME="scrcpy-multi"
 readonly LOG_DIR="${TMPDIR:-/tmp}"
@@ -16,7 +16,6 @@ readonly EXIT_ERR_NO_DEVICE=1
 readonly EXIT_ERR_DEP=2
 readonly EXIT_ERR_CONN=3
 
-# Resolve script directory to source libs correctly
 REAL_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(cd "$(dirname "$REAL_PATH")" && pwd)"
 
@@ -32,5 +31,7 @@ source "$SCRIPT_DIR/lib/03-flags.sh"
 source "$SCRIPT_DIR/lib/04-actions.sh"
 # shellcheck source=lib/05-main.sh
 source "$SCRIPT_DIR/lib/05-main.sh"
+# shellcheck source=lib/06-config.sh
+source "$SCRIPT_DIR/lib/06-config.sh"
 
 main "$@"
