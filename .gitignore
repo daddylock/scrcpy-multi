@@ -32,3 +32,5 @@ desktop.ini
 # personal roadmap — НЕ для публики
 ideas.txt
 .ideas.txt
+*.save
+*~

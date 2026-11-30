@@ -2,9 +2,9 @@
 
 > wireless android mirror driver — plug, promote, play
 
-![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/daddylock/scrcpy-multi/lint.yml?branch=main&style=flat-square)
-![GitHub release (latest by date)](https://img.shields.io/github/v/release/daddylock/scrcpy-multi?style=flat-square)
-![GitHub](https://img.shields.io/github/license/daddylock/scrcpy-multi?style=flat-square)
+[![Lint](https://github.com/daddylock/scrcpy-multi/actions/workflows/lint.yml/badge.svg)](https://github.com/daddylock/scrcpy-multi/actions/workflows/lint.yml)
+[![Tag](https://img.shields.io/github/v/tag/daddylock/scrcpy-multi?style=flat-square)](https://github.com/daddylock/scrcpy-multi/tags)
+[![License](https://img.shields.io/github/license/daddylock/scrcpy-multi?style=flat-square)](https://github.com/daddylock/scrcpy-multi/blob/main/LICENSE)
 ![Platform](https://img.shields.io/badge/platform-linux-blue?style=flat-square)
 
 **🇬🇧 [English](#english) · 🇷🇺 [Русский](#русский)**

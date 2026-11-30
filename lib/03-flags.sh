@@ -24,6 +24,7 @@ build_scrcpy_flags() {
         version_ge "$ver" "1.22" && f+=(--video-codec="${SCRCPY_CODEC}") || warn "scrcpy $ver < 1.22 — --video-codec not supported" >&2
     fi
     [[ "${PRINT_FPS:-0}" -eq 1 ]] && f+=(--print-fps)
+    [[ -n "${SCRCPY_VIDEO_BUFFER:-}" ]] && f+=(--video-buffer="${SCRCPY_VIDEO_BUFFER}")
 
     local enable_audio="${SCRCPY_AUDIO:-0}"
     local audio_src="${SCRCPY_AUDIO_SOURCE:-output}"
