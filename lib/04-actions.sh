@@ -18,7 +18,8 @@ do_doctor() {
         warn "scrcpy: NOT FOUND"; fail_cnt=$((fail_cnt+1))
     fi
 
-    if [[ -f /etc/udev/rules.d/51-android.rules ]] || [[ -f /etc/udev/rules.d/51-android.rules.d/51-android.rules ]]; then
+    # ФИКС: Убрана бессмысленная проверка .d/ каталога
+    if [[ -f /etc/udev/rules.d/51-android.rules ]]; then
         ok "udev rules: found"; ok_cnt=$((ok_cnt+1))
     else
         warn "udev rules: MISSING (run: sudo apt install android-sdk-platform-tools-common)"
@@ -130,19 +131,19 @@ do_pair() {
     printf '    Settings → System → Developer options → Wireless debugging\n    → Pair device with pairing code\n\n'
     local endpoints; endpoints=$(adb mdns services 2>/dev/null | awk '/_adb-tls-pairing/ {print $NF}' || true)
     if [[ -n "$endpoints" ]]; then ok "mDNS discovered pairing endpoints:"; printf '%s\n' "$endpoints" | sed 's/^/    /'
-    else warn "mDNS ничего не нашёл — введи вручную"; fi
-    echo; log "запускаю adb pair (интерактивно)"
+    else warn "mDNS found nothing — enter IP:PORT manually"; fi
+    echo; log "starting adb pair (interactive)"
     if adb pair; then
-        ok "paired"; echo; warn "теперь возьми IP:PORT из раздела 'IP address & Port' на телефоне"
-        warn "и выполни:  $SELF --connect <IP:PORT>"
+        ok "paired"; echo; warn "now take the IP:PORT from 'IP address & Port' on the phone"
+        warn "and run:  $SELF --connect <IP:PORT>"
     else die "pairing failed" $EXIT_ERR_CONN; fi
 }
 
 do_pair_qr() {
-    if ! command -v adb-wifi-qr &>/dev/null; then warn "adb-wifi-qr не найден — установи: pip install adb-wifi-qr"; exit $EXIT_ERR_DEP; fi
-    log "QR-спаривание (Android 11+)"
-    if adb-wifi-qr --connect; then ok "спарено и подключено по QR"
-    else warn "QR-спаривание не удалось"; exit $EXIT_ERR_CONN; fi
+    if ! command -v adb-wifi-qr &>/dev/null; then warn "adb-wifi-qr not found — install: pip install adb-wifi-qr"; exit $EXIT_ERR_DEP; fi
+    log "QR pairing (Android 11+)"
+    if adb-wifi-qr --connect; then ok "paired and connected via QR"
+    else warn "QR pairing failed"; exit $EXIT_ERR_CONN; fi
 }
 
 do_connect() {
@@ -175,10 +176,10 @@ do_install() {
     local src rc; src=$(realpath "$0"); mkdir -p "$INSTALL_DIR"
     ln -sf "$src" "$INSTALL_DIR/$INSTALL_NAME"; ok "symlink: $INSTALL_DIR/$INSTALL_NAME → $src"
     if ! echo ":$PATH:" | grep -q ":$INSTALL_DIR:"; then
-        warn "$INSTALL_DIR не в PATH"; rc="$HOME/.bashrc"
+        warn "$INSTALL_DIR not in PATH"; rc="$HOME/.bashrc"
         if ! grep -q 'local/bin' "$rc" 2>/dev/null; then
-            printf 'export PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"; ok "добавил в $rc — выполни: source $rc"
+            printf 'export PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"; ok "added to $rc — run: source $rc"
         fi
-    else ok "PATH уже содержит $INSTALL_DIR"; fi
-    ok "готово — запускай из любого места: $INSTALL_NAME"
+    else ok "PATH already contains $INSTALL_DIR"; fi
+    ok "done — run from anywhere: $INSTALL_NAME"
 }

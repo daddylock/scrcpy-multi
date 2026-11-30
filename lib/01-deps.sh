@@ -34,14 +34,23 @@ locate_scrcpy() {
 ensure_scrcpy() {
     if SCRCPY=$(locate_scrcpy); then ok "scrcpy → $SCRCPY"; return; fi
     warn "scrcpy not found — downloading static build"
-    local arch url tmp d
-    arch=$(uname -m)
-    case "$arch" in
-        x86_64)  url="https://github.com/Genymobile/scrcpy/releases/latest/download/scrcpy-linux-x86_64-v5.0.1.tar.gz" ;;
-        aarch64) url="https://github.com/Genymobile/scrcpy/releases/latest/download/scrcpy-linux-aarch64-v5.0.1.tar.gz" ;;
-        *)       die "unsupported arch: $arch" $EXIT_ERR_DEP ;;
-    esac
     command -v curl &>/dev/null || pkg_install curl
+    
+    local arch url tmp d api_url
+    arch=$(uname -m)
+    api_url="https://api.github.com/repos/Genymobile/scrcpy/releases/latest"
+    
+    # ФИКС: Динамически узнаем URL последней версии через GitHub API
+    if [[ "$arch" == "x86_64" ]]; then
+        url=$(curl -s "$api_url" | grep "browser_download_url.*linux-x86_64.tar.gz" | cut -d '"' -f 4)
+    elif [[ "$arch" == "aarch64" ]]; then
+        url=$(curl -s "$api_url" | grep "browser_download_url.*linux-aarch64.tar.gz" | cut -d '"' -f 4)
+    else
+        die "unsupported arch: $arch" $EXIT_ERR_DEP
+    fi
+
+    [[ -z "$url" ]] && die "failed to find download URL for latest scrcpy" $EXIT_ERR_DEP
+    
     tmp=$(mktemp -d)
     curl -fL "$url" -o "$tmp/scrcpy.tar.gz" || die "download failed" $EXIT_ERR_DEP
     tar -xzf "$tmp/scrcpy.tar.gz" -C "$tmp" || die "extract failed" $EXIT_ERR_DEP
