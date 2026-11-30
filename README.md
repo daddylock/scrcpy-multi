@@ -2,20 +2,12 @@
 
 > wireless android mirror driver — plug, promote, play
 
+![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/daddylock/scrcpy-multi/lint.yml?branch=main&style=flat-square)
+![GitHub release (latest by date)](https://img.shields.io/github/v/release/daddylock/scrcpy-multi?style=flat-square)
+![GitHub](https://img.shields.io/github/license/daddylock/scrcpy-multi?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-linux-blue?style=flat-square)
+
 **🇬🇧 [English](#english) · 🇷🇺 [Русский](#русский)**
-
-![shell](https://img.shields.io/badge/shell-bash%20%7C%20powershell-4EAA25)
-![platform](https://img.shields.io/badge/platform-linux%20%7C%20windows-lightgrey)
-![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-2.1.1-blue)
-
-> ⚠️ **Tested on:** Linux Mint 22 (Ubuntu 24.04 base, `apt`). Windows script is written against
-> PowerShell 5.1 + `winget` on Win10/11 but **has not yet been battle-tested** — treat as beta.
-> Other package managers (`dnf`, `pacman`, `zypper`, `choco`) are wired in but not verified.
->
-> ⚠️ **Проверено на:** Linux Mint 22 (Ubuntu 24.04, `apt`). Windows-скрипт написан под PowerShell 5.1 +
-> `winget` на Win10/11, но **ещё не обкатан в бою** — считай бетой. Остальные пакетные менеджеры
-> (`dnf`, `pacman`, `zypper`, `choco`) вписаны, но не проверены.
 
 ---
 
@@ -35,27 +27,36 @@ No apps on the phone. No root. No telemetry. Just shell.
 | Platform | Script              | Deps install                | Status      |
 |----------|---------------------|-----------------------------|-------------|
 | Linux    | `scrcpy-multi.sh`   | apt · dnf · pacman · zypper | ✅ tested   |
-| Windows  | `scrcpy-multi.ps1`  | winget                      | 🧪 beta     |
 
 ### Features
 
 - **zero-config** — on same Wi-Fi as the phone (or its hotspot), it just works
 - **multi-device** — two phones? three? one window each
 - **auto Wi-Fi promotion** — USB in, Wi-Fi out, cable unplugged in one command
+- **audio forwarding** — `--audio` sends sound to PC (Android 11+)
+- **FPS control** — `SCRCPY_MAX_FPS=60` to cap frame rate
+- **codec selection** — `SCRCPY_CODEC=h265` for better quality at same bitrate
 - **watch mode** — `--watch` auto-launches a window whenever a device appears
-- **QR pairing** — `--pair-qr` pairs via QR code (Android 11+, needs `adb-wifi-qr`)
+- **QR pairing** — `--pair-qr` pairs via QR code (Android 11+)
 - **log tailing** — `--logs [N]` follows session logs live
-- **kill-switch** — `--stop` nukes every session, no `ps aux | grep`
 - **doctor** — `--doctor` checks adb, scrcpy, udev and device health
-- **table list** — `--list` shows a neat table of devices (serial, model, connection)
 - **filtering** — `--only <pat>` / `--exclude <pat>` to run only specific devices
+- **per-device args** — `--per-device <serial>=<args>` for custom scrcpy flags per device
 - **custom args** — `--scrcpy-args="--turn-screen-off"` to pass anything to scrcpy
-- **forget** — `--forget` wipes local adb keys + stops server (for borrowed phones)
-- **self-install** — `--install` puts the command on your PATH
+
+### Architecture
+
+To keep the codebase maintainable, `scrcpy-multi` is heavily modularized. The main script is just a tiny entrypoint:
+
+- `scrcpy-multi.sh` — main entry point & `lib` loader
+- `lib/00-ui.sh` — colors, logs, banner, help text
+- `lib/01-deps.sh` — dependency checks (adb, scrcpy) & auto-install
+- `lib/02-devices.sh` — ADB logic (USB promotion, gateway probe, target collection)
+- `lib/03-flags.sh` — version-aware scrcpy argument builder
+- `lib/04-actions.sh` — core commands (doctor, list, launch, watch, pair, etc.)
+- `lib/05-main.sh` — CLI argument parsing & routing
 
 ### Install
-
-#### Linux
 
 ```bash
 git clone https://github.com/daddylock/scrcpy-multi.git
@@ -65,68 +66,22 @@ chmod +x scrcpy-multi.sh
 source ~/.bashrc
 ```
 
-#### Windows
-
-```powershell
-git clone https://github.com/daddylock/scrcpy-multi.git
-cd scrcpy-multi
-.\scrcpy-multi.ps1 -Install     # → %LOCALAPPDATA%\scrcpy-multi + User PATH
-# reopen terminal
-```
-
-If PowerShell blocks the script:
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-```
-
 ### Usage
-
-#### Linux
 
 ```bash
 scrcpy-multi                        # auto-scan, promote, launch
+scrcpy-multi --audio                # with sound
+scrcpy-multi --fps                  # print real FPS to log
 scrcpy-multi --list                 # what adb currently sees
+scrcpy-multi --doctor               # environment check
+scrcpy-multi --watch                # auto-launch on plug-in
 scrcpy-multi --stop                 # kill every session
-scrcpy-multi --watch                # auto-launch on plug-in (3s poll)
-scrcpy-multi --logs 1               # tail session 1 log
-scrcpy-multi --forget               # wipe adb keys + stop server
-scrcpy-multi --pair-qr              # QR pairing (Android 11+)
-scrcpy-multi --pair                 # manual pairing (IP:PORT + code)
-scrcpy-multi --connect <IP>:5555    # connect to wireless-debugging address
 scrcpy-multi --install              # symlink into ~/.local/bin
-
-# dial quality down for weak Wi-Fi
-SCRCPY_MAX_SIZE=1024 SCRCPY_BITRATE=2M scrcpy-multi
-
-# use a specific scrcpy binary
-SCRCPY_BIN=/path/to/scrcpy scrcpy-multi
-
-# change the MOD modifier (default: Alt) — see Hotkeys below
-SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi
 ```
 
-#### Windows
+### Hotkeys (inside scrcpy window)
 
-```powershell
-scrcpy-multi                        # auto-scan, promote, launch
-scrcpy-multi -List                  # what adb currently sees
-scrcpy-multi -Stop                  # kill every session
-scrcpy-multi -Watch -Interval 5     # auto-launch on plug-in
-scrcpy-multi -Logs 1                # tail session 1 log
-scrcpy-multi -Pair                  # manual pairing
-scrcpy-multi -Connect <IP>:5555     # connect to wireless-debugging address
-scrcpy-multi -Install               # install to LOCALAPPDATA
-
-$env:SCRCPY_MAX_SIZE=1024; $env:SCRCPY_BITRATE='2M'; scrcpy-multi
-$env:SCRCPY_BIN='C:\tools\scrcpy.exe'; scrcpy-multi
-$env:SCRCPY_SHORTCUT_MOD='lctrl'; scrcpy-multi
-```
-
-### Hotkeys — read this before reporting "hotkeys don't work"
-
-**`MOD` is `Alt`, not `Ctrl`.** This is a deliberate scrcpy design choice: `Ctrl+C` / `Ctrl+V` and
-friends are forwarded to the phone so copy-paste works inside Android apps.
+**`MOD` is `Alt`, not `Ctrl`.**
 
 | Keys          | Action                          |
 |---------------|---------------------------------|
@@ -140,65 +95,75 @@ friends are forwarded to the phone so copy-paste works inside Android apps.
 | `Alt+Q`       | Close window                    |
 | `Ctrl+Shift+V`| Paste PC clipboard into phone   |
 
-All shortcuts are **also** available with `Super` (Windows key) instead of `Alt`.
+Change modifier: `SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi`.
 
-To use `Ctrl` as the modifier instead, set `SCRCPY_SHORTCUT_MOD`:
+### Audio forwarding
+
+Audio works on **Android 11+**. On Android 12+ it just works; on Android 11 you must unlock the screen before launching.
 
 ```bash
-SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi    # left Ctrl
-SCRCPY_SHORTCUT_MOD=rctrl scrcpy-multi    # right Ctrl
+scrcpy-multi --audio
+# or choose source:
+scrcpy-multi --audio --audio-source=mic
+scrcpy-multi --audio --audio-source=playback
 ```
 
-⚠️ Warning: in this mode **all** `Ctrl+...` shortcuts are captured by scrcpy and no longer reach
-the phone.
+### Frame rate & quality
 
-### Wireless debugging: where to find it
+```bash
+# Limit max FPS (default: unlimited)
+SCRCPY_MAX_FPS=60 scrcpy-multi
 
-- **Android 11+ required** — on older versions the menu item does not exist.
-- **Tecno / HiOS / Infinix / itel**: `Settings → System → Developer options → Wireless debugging`
-  (not under *About phone*). On some HiOS builds it only appears **after** the phone has been
-  connected to Wi-Fi at least once as a client.
-- **Samsung**: `Settings → Developer options → Wireless debugging`
-- **Pixel / AOSP**: `Settings → System → Developer options → Wireless debugging`
+# Use H.265 (better quality per bit, slightly more latency)
+SCRCPY_CODEC=h265 scrcpy-multi
 
-#### Hotspot caveat
+# Increase bitrate for sharper image
+SCRCPY_BITRATE=12M scrcpy-multi
 
-On Android 11+, **Wireless debugging only activates when the phone is a Wi-Fi *client*,** not a
-hotspot. If the phone is sharing its internet, the toggle may be greyed out or simply not work.
+# Print real FPS to log (see /tmp/scrcpy-multi-1.log)
+scrcpy-multi --fps
+```
 
-**Workaround (works on every Android version):**
+### Command templates (quick start)
 
-1. plug the phone in via **USB** once,
-2. run `scrcpy-multi` — it will do `adb tcpip 5555` + `adb connect <ip>:5555` for you,
-3. unplug USB — the phone stays reachable over Wi-Fi.
+Copy-paste these snippets to try different features without remembering all flags.
 
-`--pair-qr` relies on mDNS, which **may not work** behind a hotspot or on networks with client
-isolation. If QR pairing hangs, fall back to the USB workflow above.
+| Scenario | Command |
+|----------|---------|
+| **Default** (mirror, no audio) | `scrcpy-multi` |
+| **With sound** | `scrcpy-multi --audio` |
+| **High quality** (H.265, 60fps, 12M) | `SCRCPY_CODEC=h265 SCRCPY_MAX_FPS=60 SCRCPY_BITRATE=12M scrcpy-multi --audio` |
+| **Low latency** (weak Wi-Fi) | `SCRCPY_MAX_SIZE=1024 SCRCPY_BITRATE=2M scrcpy-multi` |
+| **Only one device** (by serial) | `scrcpy-multi --only 088793725Q001101` |
+| **Exclude one device** | `scrcpy-multi --exclude 088793725Q001101` |
+| **Custom args** (turn screen off) | `scrcpy-multi --scrcpy-args="--turn-screen-off"` |
+| **Per-device audio** | `scrcpy-multi --audio --per-device 088793725Q001101="--audio-source=mic"` |
+| **List devices** | `scrcpy-multi --list` |
+| **Diagnostics** | `scrcpy-multi --doctor` |
+| **Watch mode** | `scrcpy-multi --watch` |
+| **QR pairing** | `scrcpy-multi --pair-qr` |
 
 ### How it works
 
 1. `adb start-server`
 2. for each **USB** serial → read `ip route` inside device → grab `wlan0` source IP
 3. `adb tcpip 5555` → `adb connect <ip>:5555`
-4. fallback to host **default gateway** if no devices seen (hotspot case — phone *is* the gateway)
+4. fallback to host **default gateway** if no devices seen (hotspot case)
 5. `scrcpy -s <serial>` in parallel, one process per target, one log per target
 
 ### Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `insufficient permissions for device` (Linux) | `sudo usermod -aG plugdev $USER`, then re-login |
-| `device unauthorized` | unlock phone, tap *Allow* on the USB-debug prompt |
-| `Connection refused` on `:5555` | PC and phone on different subnets — join phone's hotspot |
-| `scrcpy: unrecognized option` | old packaged version; static build is preferred |
-| Window opens but black | close games/camera on phone, they grab the screen |
-| `session died` at launch | check the log path printed above |
-| **`Alt+H` etc. do nothing** | use `Alt`, not `Ctrl` — MOD is Alt. Ensure the scrcpy window has focus |
-| **Hotkeys still dead** | `SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi` then use `Ctrl+...` |
-| **Wireless debugging missing** | Android 11+ required. On Tecno: `Settings → System → Developer options` |
-| **Wireless debugging grey in hotspot** | expected — see *Hotspot caveat* above; use the USB workflow |
-| **QR pairing hangs forever** | mDNS is blocked (hotspot / client isolation). Use `--pair` + IP:PORT or USB |
-| **Want to forget a borrowed phone** | `scrcpy-multi --forget`, then on the phone *Revoke USB debugging authorizations* |
+| `insufficient permissions for device` (Linux) | `sudo usermod -aG plugdev $USER`, re-login |
+| `device unauthorized` | unlock phone, tap *Allow* |
+| `Connection refused` on `:5555` | PC and phone on different subnets |
+| `scrcpy: unrecognized option` | old scrcpy; static build is preferred |
+| Window opens but black | close games/camera on phone |
+| `session died` at launch | check log path printed above |
+| **`Alt+H` etc. do nothing** | use `Alt`, not `Ctrl`; ensure window focus |
+| **Audio not working** | Android 11+ required; unlock screen on Android 11 |
+| **QR pairing hangs** | mDNS blocked (hotspot / client isolation); use USB workflow |
 
 ### License
 
@@ -226,24 +191,36 @@ Built by [@daddylock](https://github.com/daddylock)
 | Платформа | Скрипт              | Установка зависимостей       | Статус          |
 |-----------|---------------------|------------------------------|-----------------|
 | Linux     | `scrcpy-multi.sh`   | apt · dnf · pacman · zypper  | ✅ проверено    |
-| Windows   | `scrcpy-multi.ps1`  | winget                       | 🧪 бета         |
 
 ### Фишки
 
 - **zero-config** — если ты в одной Wi-Fi с телефоном (или в его хотспоте) — работает из коробки
 - **мультидевайс** — два телефона? три? — по окну на каждый
 - **авто Wi-Fi** — вставил USB, вынул USB, уже по воздуху, одной командой
+- **передача звука** — `--audio` отправляет звук на ПК (Android 11+)
+- **контроль FPS** — `SCRCPY_MAX_FPS=60` ограничивает частоту кадров
+- **выбор кодека** — `SCRCPY_CODEC=h265` для лучшего качества при том же битрейте
 - **watch mode** — `--watch` сам открывает окно, когда появляется устройство
-- **QR-спаривание** — `--pair-qr` через QR-код (Android 11+, нужен `adb-wifi-qr`)
+- **QR-спаривание** — `--pair-qr` через QR-код (Android 11+)
 - **логи** — `--logs [N]` следит за логом сессии в реальном времени
-- **kill-switch** — `--stop` убивает все сессии, без `ps aux | grep`
-- **forget** — `--forget` стирает локальные adb-ключи (для чужих телефонов)
-- **флаги под версию** — работает со scrcpy 1.22+ и 2.x+
-- **self-install** — `--install` кладёт команду в PATH
+- **doctor** — `--doctor` проверяет adb, scrcpy, udev и устройства
+- **фильтрация** — `--only <pat>` / `--exclude <pat>` для выбора конкретных устройств
+- **аргументы для конкретного устройства** — `--per-device <serial>=<args>`
+- **кастомные аргументы** — `--scrcpy-args="--turn-screen-off"`
+
+### Архитектура
+
+Чтобы код было легко поддерживать, `scrcpy-multi` разбит на модули. Главный файл — это просто тонкая точка входа:
+
+- `scrcpy-multi.sh` — главная точка входа и загрузчик `lib`
+- `lib/00-ui.sh` — цвета, логи, баннер, справка
+- `lib/01-deps.sh` — проверка и установка зависимостей
+- `lib/02-devices.sh` — логика ADB (promote, gateway probe)
+- `lib/03-flags.sh` — сборка аргументов scrcpy под версию
+- `lib/04-actions.sh` — doctor, list, launch, watch, pair
+- `lib/05-main.sh` — парсер аргументов и роутинг
 
 ### Установка
-
-#### Linux
 
 ```bash
 git clone https://github.com/daddylock/scrcpy-multi.git
@@ -253,68 +230,22 @@ chmod +x scrcpy-multi.sh
 source ~/.bashrc
 ```
 
-#### Windows
-
-```powershell
-git clone https://github.com/daddylock/scrcpy-multi.git
-cd scrcpy-multi
-.\scrcpy-multi.ps1 -Install     # → %LOCALAPPDATA%\scrcpy-multi + User PATH
-# перезапусти терминал
-```
-
-Если PowerShell блокирует скрипт:
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-```
-
 ### Использование
-
-#### Linux
 
 ```bash
 scrcpy-multi                        # автоскан, промоушен, запуск
+scrcpy-multi --audio                # со звуком
+scrcpy-multi --fps                  # выводит реальный FPS в лог
 scrcpy-multi --list                 # что сейчас видит adb
-scrcpy-multi --stop                 # убить все сессии
+scrcpy-multi --doctor               # проверка окружения
 scrcpy-multi --watch                # авто-запуск при подключении
-scrcpy-multi --logs 1               # tail лога сессии 1
-scrcpy-multi --forget               # стереть adb-ключи + stop server
-scrcpy-multi --pair-qr              # QR-спаривание (Android 11+)
-scrcpy-multi --pair                 # ручное спаривание (IP:PORT + код)
-scrcpy-multi --connect <IP>:5555    # подключиться к адресу wireless debugging
+scrcpy-multi --stop                 # убить все сессии
 scrcpy-multi --install              # симлинк в ~/.local/bin
-
-# слабый Wi-Fi
-SCRCPY_MAX_SIZE=1024 SCRCPY_BITRATE=2M scrcpy-multi
-
-# конкретный бинарник
-SCRCPY_BIN=/путь/к/scrcpy scrcpy-multi
-
-# сменить модификатор (по умолчанию Alt) — см. «Горячие клавиши»
-SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi
 ```
 
-#### Windows
+### Горячие клавиши (в окне scrcpy)
 
-```powershell
-scrcpy-multi                        # автоскан, промоушен, запуск
-scrcpy-multi -List                  # что сейчас видит adb
-scrcpy-multi -Stop                  # убить все сессии
-scrcpy-multi -Watch -Interval 5     # авто-запуск при подключении
-scrcpy-multi -Logs 1                # tail лога сессии 1
-scrcpy-multi -Pair                  # ручное спаривание
-scrcpy-multi -Connect <IP>:5555     # подключиться к адресу wireless debugging
-scrcpy-multi -Install               # поставить в LOCALAPPDATA
-
-$env:SCRCPY_MAX_SIZE=1024; $env:SCRCPY_BITRATE='2M'; scrcpy-multi
-$env:SCRCPY_BIN='C:\tools\scrcpy.exe'; scrcpy-multi
-$env:SCRCPY_SHORTCUT_MOD='lctrl'; scrcpy-multi
-```
-
-### Горячие клавиши — прочитай до того, как писать «хоткеи не работают»
-
-**`MOD` — это `Alt`, а не `Ctrl`.** Так задумано в scrcpy: `Ctrl+C` / `Ctrl+V` и прочие
-отправляются на телефон, чтобы копипаста работала в Android-приложениях.
+**`MOD` — это `Alt`, а не `Ctrl`.**
 
 | Клавиши       | Действие                        |
 |---------------|---------------------------------|
@@ -328,46 +259,60 @@ $env:SCRCPY_SHORTCUT_MOD='lctrl'; scrcpy-multi
 | `Alt+Q`       | Закрыть окно                    |
 | `Ctrl+Shift+V`| Вставить буфер обмена с ПК      |
 
-Все хоткеи работают **и** с клавишей `Super` (Windows) вместо `Alt`.
+Сменить модификатор: `SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi`.
 
-Если хочется `Ctrl` — задай `SCRCPY_SHORTCUT_MOD`:
+### Передача звука
+
+Звук работает на **Android 11+**. На Android 12+ работает сразу; на Android 11 нужно разблокировать экран перед запуском.
 
 ```bash
-SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi    # левый Ctrl
-SCRCPY_SHORTCUT_MOD=rctrl scrcpy-multi    # правый Ctrl
+scrcpy-multi --audio
+# или выбрать источник:
+scrcpy-multi --audio --audio-source=mic
+scrcpy-multi --audio --audio-source=playback
 ```
 
-⚠️ Внимание: в этом режиме **все** `Ctrl+...` перехватываются scrcpy и до телефона не доходят.
+### Частота кадров и качество
 
-### Wireless debugging: где искать
+```bash
+# Ограничить максимальный FPS (по умолчанию: без ограничений)
+SCRCPY_MAX_FPS=60 scrcpy-multi
 
-- **Нужен Android 11+** — на более старых версиях пункта просто нет.
-- **Tecno / HiOS / Infinix / itel**: `Настройки → Система → Для разработчиков → Wireless debugging`
-  (не в «О телефоне»). На некоторых HiOS пункт появляется только **после** того, как телефон
-  хотя бы раз подключится к Wi-Fi как клиент.
-- **Samsung**: `Настройки → Для разработчиков → Wireless debugging`
-- **Pixel / AOSP**: `Настройки → Система → Для разработчиков → Wireless debugging`
+# Использовать H.265 (лучше качество, чуть больше задержка)
+SCRCPY_CODEC=h265 scrcpy-multi
 
-#### Нюанс с хотспотом
+# Увеличить битрейт для более четкой картинки
+SCRCPY_BITRATE=12M scrcpy-multi
 
-На Android 11+ **Wireless debugging работает только когда телефон — клиент Wi-Fi,** а не точка
-доступа. Если телефон раздаёт интернет, переключатель может быть неактивен или просто не работать.
+# Выводить реальный FPS в лог (см. /tmp/scrcpy-multi-1.log)
+scrcpy-multi --fps
+```
 
-**Обходной путь (работает на любой версии Android):**
+### Шаблоны команд (быстрый старт)
 
-1. подключи телефон по **USB** один раз,
-2. запусти `scrcpy-multi` — он сам сделает `adb tcpip 5555` + `adb connect <ip>:5555`,
-3. вытащи USB — телефон останется доступен по Wi-Fi.
+Копируй и вставляй, чтобы попробовать разные фичи без запоминания всех флагов.
 
-`--pair-qr` использует mDNS, который **может не работать** за хотспотом или в сетях с изоляцией
-клиентов. Если QR-спаривание зависает — вернись к схеме с USB выше.
+| Сценарий | Команда |
+|----------|---------|
+| **По умолчанию** (зеркало, без звука) | `scrcpy-multi` |
+| **Со звуком** | `scrcpy-multi --audio` |
+| **Высокое качество** (H.265, 60fps, 12M) | `SCRCPY_CODEC=h265 SCRCPY_MAX_FPS=60 SCRCPY_BITRATE=12M scrcpy-multi --audio` |
+| **Низкая задержка** (слабый Wi-Fi) | `SCRCPY_MAX_SIZE=1024 SCRCPY_BITRATE=2M scrcpy-multi` |
+| **Только одно устройство** (по серийнику) | `scrcpy-multi --only 088793725Q001101` |
+| **Исключить устройство** | `scrcpy-multi --exclude 088793725Q001101` |
+| **Кастомные аргументы** (выключить экран) | `scrcpy-multi --scrcpy-args="--turn-screen-off"` |
+| **Звук для конкретного устройства** | `scrcpy-multi --audio --per-device 088793725Q001101="--audio-source=mic"` |
+| **Список устройств** | `scrcpy-multi --list` |
+| **Диагностика** | `scrcpy-multi --doctor` |
+| **Watch mode** | `scrcpy-multi --watch` |
+| **QR-спаривание** | `scrcpy-multi --pair-qr` |
 
 ### Как это работает
 
 1. `adb start-server`
 2. для каждого **USB**-сериала → `ip route` внутри устройства → берём IP с `wlan0`
 3. `adb tcpip 5555` → `adb connect <ip>:5555`
-4. fallback: если устройств не видно — пробуем шлюз хоста (кейс хотспота — телефон *это* шлюз)
+4. fallback: если устройств не видно — пробуем шлюз хоста (кейс хотспота)
 5. `scrcpy -s <serial>` параллельно, по процессу и логу на каждый target
 
 ### Если что-то не так
@@ -376,16 +321,13 @@ SCRCPY_SHORTCUT_MOD=rctrl scrcpy-multi    # правый Ctrl
 |---|---|
 | `insufficient permissions for device` (Linux) | `sudo usermod -aG plugdev $USER`, перезайти |
 | `device unauthorized` | разблокируй телефон, нажми *Разрешить* |
-| `Connection refused` на `:5555` | ПК и телефон в разных подсетях — подключись к хотспоту телефона |
-| `scrcpy: unrecognized option` | старая версия из пакета; предпочтительнее статическая сборка |
-| Окно есть, но чёрное | закрой игры/камеру на телефоне, они держат экран |
+| `Connection refused` на `:5555` | ПК и телефон в разных подсетях |
+| `scrcpy: unrecognized option` | старая версия; используй статическую сборку |
+| Окно есть, но чёрное | закрой игры/камеру на телефоне |
 | `session died` при запуске | смотри путь к логу, который вывелся выше |
-| **`Alt+H` и прочие не работают** | используй `Alt`, а не `Ctrl` — MOD это Alt. Убедись, что окно scrcpy в фокусе |
-| **Хоткеи всё равно мертвы** | `SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi` → используй `Ctrl+...` |
-| **Wireless debugging не находится** | нужен Android 11+. На Tecno: `Настройки → Система → Для разработчиков` |
-| **Wireless debugging серый в хотспоте** | это норма — см. *Нюанс с хотспотом*; используй схему с USB |
-| **QR-спаривание висит** | mDNS блокируется (хотспот / изоляция). Используй `--pair` + IP:PORT или USB |
-| **Забыть чужой телефон** | `scrcpy-multi --forget`, потом на телефоне *Отозвать авторизации отладки по USB* |
+| **`Alt+H` и прочие не работают** | используй `Alt`, а не `Ctrl`; убедись, что окно в фокусе |
+| **Звук не работает** | нужен Android 11+; на Android 11 разблокируй экран |
+| **QR-спаривание висит** | mDNS блокируется; используй USB |
 
 ### Лицензия
 
@@ -394,4 +336,3 @@ MIT — см. [LICENSE](LICENSE).
 Сделал [@daddylock](https://github.com/daddylock)
 
 [scrcpy]: https://github.com/Genymobile/scrcpy
-

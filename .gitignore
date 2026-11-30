@@ -5,7 +5,6 @@
 
 # unpacked scrcpy builds
 scrcpy-linux-*/
-scrcpy-win*/
 scrcpy/
 
 # logs
@@ -22,7 +21,6 @@ desktop.ini
 .env.local
 
 # powershell backups
-*.ps1.bak
 
 # editors (vscode etc.)
 .vscode/
