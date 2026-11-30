@@ -7,6 +7,8 @@
 [![License](https://img.shields.io/github/license/daddylock/scrcpy-multi?style=flat-square)](https://github.com/daddylock/scrcpy-multi/blob/main/LICENSE)
 ![Platform](https://img.shields.io/badge/platform-linux-blue?style=flat-square)
 
+> **Note:** `scrcpy-multi` is an unofficial wrapper around the awesome [scrcpy][scrcpy]. It does not modify the core, but orchestrates multiple instances, handles Wi-Fi promotion, and adds quality-of-life features (profiles, uhid keyboard, file transfer). Use it if you want multi-device support out of the box.
+
 **🇬🇧 [English](#english) · 🇷🇺 [Русский](#русский)**
 
 ---
