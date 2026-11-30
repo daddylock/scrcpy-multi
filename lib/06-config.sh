@@ -1,27 +1,45 @@
 # ── config ────────────────────────────────────────────────────────────
+# Парсер INI-файлов на чистом Bash.
+# Принимает имя профиля и применяет переменные.
 load_config() {
-    local cfg="$HOME/.config/scrcpy-multi/config.conf"
+    local profile="${1:-default}"
+    local cfg="$HOME/.config/scrcpy-multi/config.ini"
     [[ -f "$cfg" ]] || return 0
 
-    while IFS='=' read -r key value; do
-        # Пропускаем комменты и пустые строки
-        [[ "$key" =~ ^# ]] && continue
-        [[ -z "$key" || -z "$value" ]] && continue
-        # Убираем пробелы
-        key=$(echo "$key" | tr -d ' ')
-        value=$(echo "$value" | sed 's/^ *//;s/ *$//')
-        
-        # Маппинг ключей конфига в переменные окружения
-        case "$key" in
-            audio)         export SCRCPY_AUDIO="$value" ;;
-            audio_source)  export SCRCPY_AUDIO_SOURCE="$value" ;;
-            max_fps)       export SCRCPY_MAX_FPS="$value" ;;
-            codec)         export SCRCPY_CODEC="$value" ;;
-            bitrate)       export SCRCPY_BITRATE="$value" ;;
-            max_size)      export SCRCPY_MAX_SIZE="$value" ;;
-            reconnect)     export SCRCPY_RECONNECT="$value" ;;
-            grid)          export SCRCPY_GRID="$value" ;;
-            notify)        export SCRCPY_NOTIFY="$value" ;;
-        esac
+    local current_section=""
+    local key value
+
+    while IFS='=' read -r key value || [[ -n "$key" ]]; do
+        # Убираем пробелы по краям
+        key=$(echo "$key" | xargs)
+        value=$(echo "$value" | xargs)
+
+        # Пропускаем пустые строки и комменты
+        [[ -z "$key" || "$key" =~ ^# ]] && continue
+
+        # Проверяем, не сменилась ли секция [name]
+        if [[ "$key" =~ ^\[(.*)\]$ ]]; then
+            current_section="${BASH_REMATCH[1]}"
+            continue
+        fi
+
+        # Если мы в нужной секции, применяем настройку
+        if [[ "$current_section" == "$profile" ]]; then
+            case "$key" in
+                audio)         SCRCPY_AUDIO="$value" ;;
+                audio_source)  SCRCPY_AUDIO_SOURCE="$value" ;;
+                max_size)      SCRCPY_MAX_SIZE="$value" ;;
+                bitrate)       SCRCPY_BITRATE="$value" ;;
+                max_fps)       SCRCPY_MAX_FPS="$value" ;;
+                codec)         SCRCPY_CODEC="$value" ;;
+                record)        RECORD_PATH="$value" ;;
+                grid)          SCRCPY_GRID="$value" ;;
+                reconnect)     SCRCPY_RECONNECT="$value" ;;
+                notify)        SCRCPY_NOTIFY="$value" ;;
+                scrcpy_args)   SCRCPY_EXTRA_ARGS="$value" ;;
+                logs)          PRINT_LOGS="$value" ;;
+                only)          ONLY_PATTERN="$value" ;;
+            esac
+        fi
     done < "$cfg"
 }

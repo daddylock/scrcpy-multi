@@ -1,8 +1,6 @@
 # ── main ──────────────────────────────────────────────────────────────
 main() {
-    # Загружаем конфиг ПЕРЕД парсингом аргументов
-    load_config
-
+    local active_profile="default"
     local only_pat=""; local exclude_pat=""
     declare -gA PER_DEVICE_ARGS=()
     declare -ga TARGETS=()
@@ -10,8 +8,23 @@ main() {
     local -a raw_args=("$@")
     local -a filtered_args=()
     local i=0
+
+    # Сначала ищем --profile, чтобы загрузить конфиг ДО парсинга остального
+    while (( i < ${#raw_args[@]} )); do
+        if [[ "${raw_args[$i]}" == "--profile" ]]; then
+            active_profile="${raw_args[$((i+1))]:-default}"
+            i=$((i+2))
+        else
+            i=$((i+1))
+        fi
+    done
+    load_config "$active_profile"
+
+    # Теперь парсим остальные аргументы (они переопределяют конфиг)
+    i=0
     while (( i < ${#raw_args[@]} )); do
         case "${raw_args[$i]}" in
+            --profile)      i=$((i+2)) ;; # уже обработали
             --audio)        SCRCPY_AUDIO=1; i=$((i+1)) ;;
             --no-audio)     SCRCPY_AUDIO=0; i=$((i+1)) ;;
             --audio-source) SCRCPY_AUDIO_SOURCE="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
@@ -38,7 +51,6 @@ main() {
     done
     set -- "${filtered_args[@]}"
 
-    # Обработка простых команд без сканирования
     case "${1:-}" in
         -h|--help)    usage; exit $EXIT_OK ;;
         -v|--version) printf '%s %s\n' "$SELF" "$VERSION"; exit $EXIT_OK ;;
@@ -62,7 +74,6 @@ main() {
         *)  die "unknown flag: $1 (try --help)" $EXIT_ERR_DEP ;;
     esac
 
-    # Сканирование устройств для остальных команд
     need adb; ensure_scrcpy; adb start-server &>/dev/null || true
     log "scanning devices"
     local -a targets=()
@@ -82,13 +93,11 @@ main() {
     [[ ${#filtered_targets[@]} -eq 0 ]] && die "no devices matched filters" $EXIT_ERR_NO_DEVICE
     TARGETS=("${filtered_targets[@]}")
 
-    # Запуск экшенов с отфильтрованными устройствами
     if [[ -n "${SCREENSHOT_DIR:-}" ]]; then do_screenshot "$SCREENSHOT_DIR" "${TARGETS[@]}"; exit $EXIT_OK; fi
     if [[ -n "${PUSH_LOCAL:-}" ]]; then do_push "$PUSH_LOCAL" "$PUSH_REMOTE"; exit $EXIT_OK; fi
     if [[ -n "${PULL_REMOTE:-}" ]]; then do_pull "$PULL_REMOTE" "$PULL_LOCAL"; exit $EXIT_OK; fi
     if [[ -n "${APK_PATH:-}" ]]; then do_install_apk "$APK_PATH"; exit $EXIT_OK; fi
 
-    # Если ничего из вышеперечисленного - запускаем scrcpy
     ok "targets (${#TARGETS[@]}):"
     local idx=0
     for t in "${TARGETS[@]}"; do idx=$((idx+1)); printf '    %s[%d]%s %s\n' "$DIM" "$idx" "$R" "$t"; done

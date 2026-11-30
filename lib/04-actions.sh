@@ -154,6 +154,12 @@ launch_all() {
 
     ok "${#TARGETS[@]} session(s) live"
     show_controls
+        # Если в профиле включен logs=1, открываем хвост первого лога
+    if [[ "${PRINT_LOGS:-0}" -eq 1 ]]; then
+        log "Tailing log for session 1 (ctrl-c stops all)"
+        # Запускаем tail в фоне, чтобы не блокировать wait
+        tail -f "$LOG_DIR/scrcpy-multi-1.log" &
+    fi
     trap 'kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; exit 0' INT TERM
     wait
 }

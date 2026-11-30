@@ -22,6 +22,7 @@ BANNER
 show_controls() {
     printf '\n%s─── controls ───%s\n' "$DIM" "$R"
     printf '  another terminal:\n'
+    printf '  --profile <name>      load settings from config.ini (default: default)\n'
     printf '    %sscrcpy-multi --stop%s         kill all sessions\n'            "$CYN" "$R"
     printf '    %sscrcpy-multi --logs [N]%s     tail logs\n'                    "$CYN" "$R"
     printf '    %sscrcpy-multi --list%s         list detected devices\n'         "$CYN" "$R"
