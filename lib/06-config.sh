@@ -3,8 +3,18 @@
 # Принимает имя профиля и применяет переменные.
 load_config() {
     local profile="${1:-default}"
-    local cfg="$HOME/.config/scrcpy-multi/config.ini"
-    [[ -f "$cfg" ]] || return 0
+    local cfg=""
+
+    # 1. Ищем в папке проекта (там же, где лежит сам скрипт)
+    if [[ -f "$SCRIPT_DIR/config.ini" ]]; then
+        cfg="$SCRIPT_DIR/config.ini"
+    # 2. Если нет — ищем в домашней папке пользователя
+    elif [[ -f "$HOME/.config/scrcpy-multi/config.ini" ]]; then
+        cfg="$HOME/.config/scrcpy-multi/config.ini"
+    else
+        # Если конфига вообще нет, просто выходим (будут использоваться дефолты)
+        return 0
+    fi
 
     local current_section=""
     local key value
@@ -39,6 +49,8 @@ load_config() {
                 scrcpy_args)   SCRCPY_EXTRA_ARGS="$value" ;;
                 logs)          PRINT_LOGS="$value" ;;
                 only)          ONLY_PATTERN="$value" ;;
+                keyboard)      SCRCPY_KEYBOARD="$value" ;;
+                hwdec)         SCRCPY_HWDEC="$value" ;;
             esac
         fi
     done < "$cfg"
