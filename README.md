@@ -46,8 +46,11 @@ No apps on the phone. No root. No telemetry. Just shell.
 - **QR pairing** — `--pair-qr` pairs via QR code (Android 11+, needs `adb-wifi-qr`)
 - **log tailing** — `--logs [N]` follows session logs live
 - **kill-switch** — `--stop` nukes every session, no `ps aux | grep`
+- **doctor** — `--doctor` checks adb, scrcpy, udev and device health
+- **table list** — `--list` shows a neat table of devices (serial, model, connection)
+- **filtering** — `--only <pat>` / `--exclude <pat>` to run only specific devices
+- **custom args** — `--scrcpy-args="--turn-screen-off"` to pass anything to scrcpy
 - **forget** — `--forget` wipes local adb keys + stops server (for borrowed phones)
-- **version-aware flags** — works with scrcpy 1.22+ and 2.x+
 - **self-install** — `--install` puts the command on your PATH
 
 ### Install
@@ -391,3 +394,4 @@ MIT — см. [LICENSE](LICENSE).
 Сделал [@daddylock](https://github.com/daddylock)
 
 [scrcpy]: https://github.com/Genymobile/scrcpy
+

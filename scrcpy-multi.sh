@@ -6,11 +6,18 @@
 set -euo pipefail
 
 readonly SELF="$(basename "$0")"
-readonly VERSION="2.1.1"
+readonly VERSION="2.2.0"
 readonly INSTALL_DIR="$HOME/.local/bin"
 readonly INSTALL_NAME="scrcpy-multi"
 readonly LOG_DIR="${TMPDIR:-/tmp}"
 
+# exit codes
+readonly EXIT_OK=0
+readonly EXIT_ERR_NO_DEVICE=1
+readonly EXIT_ERR_DEP=2
+readonly EXIT_ERR_CONN=3
+
+# ── ui ────────────────────────────────────────────────────────────────
 R=$'\033[0m'; B=$'\033[1m'; DIM=$'\033[2m'
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; CYN=$'\033[36m'; MAG=$'\033[35m'
 
@@ -18,14 +25,14 @@ log()        { printf '%s[*]%s %s\n' "$CYN" "$R" "$*" >&2; }
 log_stdout() { printf '%s[*]%s %s\n' "$CYN" "$R" "$*"; }
 ok()         { printf '%s[+]%s %s\n' "$GRN" "$R" "$*"; }
 warn()       { printf '%s[!]%s %s\n' "$YEL" "$R" "$*" >&2; }
-die()        { printf '%s[x]%s %s\n' "$RED" "$R" "$*" >&2; exit 1; }
+die()        { printf '%s[x]%s %s\n' "$RED" "$R" "$*" >&2; exit "${2:-$EXIT_ERR_NO_DEVICE}"; }
 
 banner() {
     printf '%s' "$MAG"
     cat <<'EOF'
     ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
     █  scrcpy-multi  ·  wireless android  █
-    █  mirror driver                v2.1.1 █
+    █  mirror driver                v2.2.0 █
     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 EOF
     printf '%s\n\n' "$R"
@@ -38,38 +45,41 @@ show_controls() {
     printf '    %sscrcpy-multi --logs [N]%s     tail logs (N = session number)\n' "$CYN" "$R"
     printf '    %sscrcpy-multi --list%s         list detected devices\n'         "$CYN" "$R"
     printf '    %sscrcpy-multi --watch%s        auto-launch on plug-in\n'        "$CYN" "$R"
-    printf '    %sscrcpy-multi --pair%s         pair new device (Android 11+)\n' "$CYN" "$R"
+    printf '    %sscrcpy-multi --doctor%s       check environment health\n'      "$CYN" "$R"
     printf '\n  inside scrcpy window:\n'
-    printf '    Ctrl+H  Home        Ctrl+B  Back        Ctrl+S  Recent\n'
-    printf '    Ctrl+P  Screen off  Ctrl+O  Black+keep  Ctrl+R  Rotate\n'
-    printf '    Alt+F   Fullscreen  Ctrl+Q  Close       Ctrl+V  Paste\n'
+    printf '    MOD is Alt (or Super). Change with: SCRCPY_SHORTCUT_MOD=lctrl\n'
+    printf '    Alt+H  Home        Alt+B  Back        Alt+S  Recent\n'
+    printf '    Alt+P  Screen off  Alt+O  Black+keep  Alt+R  Rotate\n'
+    printf '    Alt+F  Fullscreen  Alt+Q  Close       Ctrl+Shift+V Paste\n'
     printf '%s─────────────────%s\n\n' "$DIM" "$R"
-    printf '\n  %smodifier:%s MOD = Alt (default) or Super. Use Ctrl only after --shortcut-mod=lctrl\n' "$YEL" "$R"
-    printf '  %spairing:%s scrcpy-multi --pair  (Android 11+ wireless debugging)\n' "$YEL" "$R"
 }
 
 usage() {
     cat <<EOF
-${B}usage${R}: $SELF [flag]
+${B}usage${R}: $SELF [flags]
 
   (none)                scan devices, promote USB → Wi-Fi, launch
-  --forget              clear local ADB keys & stop server (full reset)
-  --pair-qr             pair via QR code (Android 11+, needs adb-wifi-qr)
   --pair                pair new device via wireless debugging (Android 11+)
-                        use with adb-wifi-qr or adbqr for QR code in terminal
+  --pair-qr             pair via QR code (Android 11+, needs adb-wifi-qr)
   --connect <IP:PORT>   connect to wireless-debugging address
-  --watch [N]           watch mode: auto-launch when new device appears (N sec, default 3)
+  --watch [N]           watch mode: auto-launch when new device appears (N sec)
   --logs [N]            tail logs (all, or specific session N)
-  --list                list detected devices
+  --list                list detected devices as a table
+  --doctor              run environment diagnostics
   --stop                kill all running scrcpy sessions
+  --forget              clear local ADB keys & stop server (full reset)
   --install             symlink self into ~/.local/bin and add to PATH
-  --help                this text
-  --version             print version
+  --help, --version     self-explanatory
+
+${B}filtering${R}:
+  --only <pattern>      run ONLY matching devices (serial or model)
+  --exclude <pattern>   EXCLUDE matching devices (serial or model)
+
+${B}customization${R}:
+  --scrcpy-args="..."   pass custom args to scrcpy (e.g. "--turn-screen-off")
 
 ${B}env${R}:
-  SCRCPY_BIN         path to scrcpy binary (default: auto-detect)
-  SCRCPY_MAX_SIZE    long-edge resolution cap (default: 1280)
-  SCRCPY_BITRATE     video bitrate (default: 4M)
+  SCRCPY_BIN, SCRCPY_MAX_SIZE, SCRCPY_BITRATE, SCRCPY_SHORTCUT_MOD
 
 ${B}requirements${R}:
   adb (android-tools), scrcpy >=1.22, curl, bash >=4.2
@@ -84,14 +94,14 @@ pkg_install() {
     elif command -v dnf     &>/dev/null; then sudo dnf install -y "$p"
     elif command -v pacman  &>/dev/null; then sudo pacman -S --noconfirm "$p"
     elif command -v zypper  &>/dev/null; then sudo zypper install -y "$p"
-    else die "no supported package manager; install '$p' manually"
+    else die "no supported package manager; install '$p' manually" $EXIT_ERR_DEP
     fi
 }
 
 need() {
     local bin=$1 pkg=${2:-$1}
     if command -v "$bin" &>/dev/null; then ok "$bin"
-    else warn "$bin missing → install $pkg"; pkg_install "$pkg" || die "install $pkg failed"
+    else warn "$bin missing → install $pkg"; pkg_install "$pkg" || die "install $pkg failed" $EXIT_ERR_DEP
     fi
 }
 
@@ -101,7 +111,6 @@ locate_scrcpy() {
     for d in \
         "$HOME"/scrcpy/scrcpy-linux-*/scrcpy \
         "$HOME"/scrcpy-linux-*/scrcpy \
-        "$HOME"/.local/share/scrcpy-linux-*/scrcpy \
         ./scrcpy-linux-*/scrcpy \
         ./scrcpy
     do
@@ -119,19 +128,19 @@ ensure_scrcpy() {
     case "$arch" in
         x86_64)  url="https://github.com/Genymobile/scrcpy/releases/latest/download/scrcpy-linux-x86_64-v5.0.1.tar.gz" ;;
         aarch64) url="https://github.com/Genymobile/scrcpy/releases/latest/download/scrcpy-linux-aarch64-v5.0.1.tar.gz" ;;
-        *)       die "unsupported arch: $arch" ;;
+        *)       die "unsupported arch: $arch" $EXIT_ERR_DEP ;;
     esac
     command -v curl &>/dev/null || pkg_install curl
     tmp=$(mktemp -d)
-    curl -fL "$url" -o "$tmp/scrcpy.tar.gz" || die "download failed"
-    tar -xzf "$tmp/scrcpy.tar.gz" -C "$tmp" || die "extract failed"
+    curl -fL "$url" -o "$tmp/scrcpy.tar.gz" || die "download failed" $EXIT_ERR_DEP
+    tar -xzf "$tmp/scrcpy.tar.gz" -C "$tmp" || die "extract failed" $EXIT_ERR_DEP
     d=$(find "$tmp" -maxdepth 1 -type d -name 'scrcpy-linux-*' | head -1)
-    [[ -z "$d" ]] && die "extracted dir not found"
+    [[ -z "$d" ]] && die "extracted dir not found" $EXIT_ERR_DEP
     mkdir -p "$HOME/scrcpy"
     rm -rf "$HOME/scrcpy/$(basename "$d")"
     mv "$d" "$HOME/scrcpy/"
     SCRCPY="$HOME/scrcpy/$(basename "$d")/scrcpy"
-    [[ -x "$SCRCPY" ]] || die "scrcpy binary missing after extract"
+    [[ -x "$SCRCPY" ]] || die "scrcpy binary missing after extract" $EXIT_ERR_DEP
     ok "scrcpy → $SCRCPY"
 }
 
@@ -207,11 +216,94 @@ collect_targets() {
     printf '%s\n' "${out[@]}"
 }
 
+# ── doctor & list ─────────────────────────────────────────────────────
+do_doctor() {
+    banner
+    log "environment diagnostics"
+    local ok_cnt=0 fail_cnt=0
+
+    # 1. adb
+    if command -v adb &>/dev/null; then
+        ok "adb: $(adb --version | head -n1)"
+        ok_cnt=$((ok_cnt+1))
+    else
+        warn "adb: NOT FOUND"
+        fail_cnt=$((fail_cnt+1))
+    fi
+
+    # 2. scrcpy
+    if SCRCPY=$(locate_scrcpy); then
+        ok "scrcpy: $(scrcpy_version) ($SCRCPY)"
+        ok_cnt=$((ok_cnt+1))
+    else
+        warn "scrcpy: NOT FOUND"
+        fail_cnt=$((fail_cnt+1))
+    fi
+
+    # 3. udev rules
+    if [[ -f /etc/udev/rules.d/51-android.rules ]] || [[ -f /etc/udev/rules.d/51-android.rules.d/51-android.rules ]]; then
+        ok "udev rules: found"
+        ok_cnt=$((ok_cnt+1))
+    else
+        warn "udev rules: MISSING (run: sudo apt install android-sdk-platform-tools-common)"
+        fail_cnt=$((fail_cnt+1))
+    fi
+
+    # 4. adb devices
+    adb start-server &>/dev/null || true
+    local devs
+    devs=$(adb devices | grep -v "List of devices" | grep -v "^$" || true)
+    if [[ -n "$devs" ]]; then
+        ok "devices: $(echo "$devs" | wc -l) found"
+        ok_cnt=$((ok_cnt+1))
+    else
+        warn "devices: NONE (plug USB or check Wi-Fi)"
+        fail_cnt=$((fail_cnt+1))
+    fi
+
+    echo
+    if (( fail_cnt > 0 )); then
+        warn "doctor found issues: $fail_cnt failures"
+        exit $EXIT_ERR_CONN
+    else
+        ok "all checks passed ($ok_cnt)"
+        exit $EXIT_OK
+    fi
+}
+
+do_list() {
+    if ! command -v adb &>/dev/null; then
+        die "adb is not installed" $EXIT_ERR_DEP
+    fi
+    adb start-server &>/dev/null || true
+    
+    # Формат: Serial | Model | Connection
+    printf "%s%-25s %-20s %s%s\n" "$B" "SERIAL" "MODEL" "CONNECTION" "$R"
+    printf "%s───────────────────────── ──────────────────── ────────────%s\n" "$DIM" "$R"
+    
+    adb devices -l | awk 'NR>1 && $2=="device" {
+        serial=$1;
+        model="unknown";
+        conn=(serial ~ /:/) ? "tcpip" : "usb";
+        for(i=3; i<=NF; i++) {
+            if($i ~ /^model:/) { model=substr($i, 7) }
+        }
+        printf "%-25s %-20s %s\n", serial, model, conn
+    }'
+}
+
 # ── launch ────────────────────────────────────────────────────────────
 launch_all() {
     local pids=() i=0 dev logf ver
     local -a extra=()
     while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(scrcpy_flags)
+
+    # append user custom args if any
+    if [[ -n "${SCRCPY_EXTRA_ARGS:-}" ]]; then
+        # shellcheck disable=SC2206
+        local -a user_args=( ${SCRCPY_EXTRA_ARGS} )
+        extra+=("${user_args[@]}")
+    fi
 
     ver=$(scrcpy_version)
     version_ge "${ver:-0}" "2.0" || warn "scrcpy $ver < 2.0 — camera mode unavailable"
@@ -239,7 +331,7 @@ launch_all() {
             sed 's/^/    /' "$LOG_DIR/scrcpy-multi-$((k+1)).log" | tail -15 || true
         fi
     done
-    (( alive == 0 )) && die "all sessions died — see logs above"
+    (( alive == 0 )) && die "all sessions died — see logs above" $EXIT_ERR_CONN
     ok "$alive session(s) live"
     show_controls
     trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; exit 0' INT TERM
@@ -249,8 +341,6 @@ launch_all() {
 # ── watch mode ────────────────────────────────────────────────────────
 do_watch() {
     local interval=${1:-3}
-
-    # сначала зависимости и scrcpy — $SCRCPY используется ниже
     need adb
     ensure_scrcpy
 
@@ -312,7 +402,6 @@ do_pair() {
     warn "on the phone first:"
     printf '    Settings → System → Developer options → Wireless debugging\n'
     printf '    → Pair device with pairing code\n'
-    printf '    → оттуда возьми IP:PORT и 6-значный код\n'
     echo
     local endpoints
     endpoints=$(adb mdns services 2>/dev/null | awk '/_adb-tls-pairing/ {print $NF}' || true)
@@ -330,39 +419,29 @@ do_pair() {
         warn "теперь возьми IP:PORT из раздела 'IP address & Port' на телефоне"
         warn "и выполни:  $SELF --connect <IP:PORT>"
     else
-        die "pairing failed"
+        die "pairing failed" $EXIT_ERR_CONN
     fi
 }
 
-# ── pair via QR (Android 11+) ─────────────────────────────────────────
 do_pair_qr() {
     if ! command -v adb-wifi-qr &>/dev/null; then
         warn "adb-wifi-qr не найден — установи: pip install adb-wifi-qr"
-        warn "или используй USB-промоушен: просто запусти $SELF без флагов"
-        return 1
+        exit $EXIT_ERR_DEP
     fi
-
     log "QR-спаривание (Android 11+)"
-    printf '\n  на телефоне:\n'
-    printf '    Settings → System → Developer options → Wireless debugging\n'
-    printf '    → Pair device with QR code → сканируй QR из терминала\n\n'
-
-    # --connect сразу подключает после спаривания
     if adb-wifi-qr --connect; then
         ok "спарено и подключено по QR"
-        return 0
     else
-        warn "QR-спаривание не удалось (mDNS/сеть?)"
-        warn "fallback: подключи USB и запусти $SELF — скрипт сам переведёт на Wi-Fi"
-        return 1
+        warn "QR-спаривание не удалось"
+        exit $EXIT_ERR_CONN
     fi
 }
 
 do_connect() {
     local addr=$1
-    [[ -z "$addr" ]] && die "usage: $SELF --connect <IP>:<PORT>"
+    [[ -z "$addr" ]] && die "usage: $SELF --connect <IP>:<PORT>" $EXIT_ERR_DEP
     log "connecting to $addr"
-    adb connect "$addr" || die "connect failed"
+    adb connect "$addr" || die "connect failed" $EXIT_ERR_CONN
     ok "connected — run: $SELF"
 }
 
@@ -371,17 +450,18 @@ do_logs() {
     local n=${1:-}
     if [[ -n "$n" ]]; then
         local f="$LOG_DIR/scrcpy-multi-$n.log"
-        [[ -f "$f" ]] || die "no log for session $n (looked at $f)"
+        [[ -f "$f" ]] || die "no log for session $n" $EXIT_ERR_DEP
         tail -f "$f"
     else
         shopt -s nullglob
         local files=("$LOG_DIR"/scrcpy-multi-*.log)
         shopt -u nullglob
-        (( ${#files[@]} == 0 )) && die "no logs yet"
+        (( ${#files[@]} == 0 )) && die "no logs yet" $EXIT_ERR_DEP
         tail -f "${files[@]}"
     fi
 }
-# ── forget / clear adb keys ──────────────────────────────────────────
+
+# ── forget / install ──────────────────────────────────────────────────
 do_forget() {
     log "clearing local adb keys and stopping server"
     rm -f "$HOME/.android/adbkey" "$HOME/.android/adbkey.pub"
@@ -391,7 +471,6 @@ do_forget() {
     printf '    Settings → System → Developer options → Revoke USB debugging authorizations\n'
 }
 
-# ── install ───────────────────────────────────────────────────────────
 do_install() {
     local src rc
     src=$(realpath "$0")
@@ -413,16 +492,36 @@ do_install() {
 
 # ── main ──────────────────────────────────────────────────────────────
 main() {
+    local only_pat=""
+    local exclude_pat=""
+
+    # Pre-parse only/exclude/scrcpy-args so we don't have to shift in loop
+    local -a raw_args=("$@")
+    local -a filtered_args=()
+    local i=0
+    while (( i < ${#raw_args[@]} )); do
+        case "${raw_args[$i]}" in
+            --only)       only_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --exclude)    exclude_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --scrcpy-args=*) SCRCPY_EXTRA_ARGS="${raw_args[$i]#*=}"; i=$((i+1)) ;;
+            --scrcpy-args)   SCRCPY_EXTRA_ARGS="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            *)            filtered_args+=("${raw_args[$i]}"); i=$((i+1)) ;;
+        esac
+    done
+    set -- "${filtered_args[@]}"
+
     case "${1:-}" in
-        -h|--help)    usage; exit 0 ;;
-        -v|--version) printf '%s %s\n' "$SELF" "$VERSION"; exit 0 ;;
-        --install)    do_install; exit 0 ;;
-        --pair)       need adb; adb start-server &>/dev/null || true; do_pair; exit 0 ;;
-        --connect)    shift; need adb; do_connect "${1:-}"; exit 0 ;;
-        --logs)       shift; do_logs "${1:-}"; exit 0 ;;
-        --watch)      shift; do_watch "${1:-3}"; exit 0 ;;
-        --forget)     need adb; do_forget; exit 0 ;;
-        --pair-qr)    need adb; do_pair_qr; exit $? ;;
+        -h|--help)    usage; exit $EXIT_OK ;;
+        -v|--version) printf '%s %s\n' "$SELF" "$VERSION"; exit $EXIT_OK ;;
+        --install)    do_install; exit $EXIT_OK ;;
+        --doctor)     do_doctor; exit $EXIT_OK ;;
+        --list)       do_list; exit $EXIT_OK ;;
+        --forget)     need adb; do_forget; exit $EXIT_OK ;;
+        --pair)       need adb; adb start-server &>/dev/null || true; do_pair; exit $EXIT_OK ;;
+        --pair-qr)    need adb; do_pair_qr; exit $EXIT_OK ;;
+        --connect)    shift; need adb; do_connect "${1:-}"; exit $EXIT_OK ;;
+        --logs)       shift; do_logs "${1:-}"; exit $EXIT_OK ;;
+        --watch)      shift; do_watch "${1:-3}"; exit $EXIT_OK ;;
         --stop)
             if [[ -f "$LOG_DIR/scrcpy-multi.pids" ]]; then
                 while read -r pid _; do kill "$pid" 2>/dev/null || true; done < "$LOG_DIR/scrcpy-multi.pids"
@@ -431,26 +530,16 @@ main() {
             else
                 pkill -f 'scrcpy.*-s' && ok "killed" || warn "nothing to kill"
             fi
-            exit 0
-            ;;
-        --list)
-            adb start-server &>/dev/null || true
-            printf '%s── usb ──%s\n' "$DIM" "$R";  list_usb
-            printf '%s── wifi ──%s\n' "$DIM" "$R"; list_wifi
-            exit 0
+            exit $EXIT_OK
             ;;
         "") : ;;
-        *)  die "unknown flag: $1 (try --help)" ;;
+        *)  die "unknown flag: $1 (try --help)" $EXIT_ERR_DEP ;;
     esac
 
     banner
     log "checking dependencies"
     need adb
-    if [[ ! -f /etc/udev/rules.d/51-android.rules ]] && command -v apt-get &>/dev/null; then
-        sudo apt-get install -y android-sdk-platform-tools-common &>/dev/null || true
-    fi
     ensure_scrcpy
-    command -v curl &>/dev/null || need curl
     adb start-server &>/dev/null || true
 
     log "scanning devices"
@@ -458,20 +547,38 @@ main() {
     while IFS= read -r line; do [[ -n "$line" ]] && targets+=("$line"); done < <(collect_targets) || true
 
     if [[ ${#targets[@]} -eq 0 ]]; then
-        warn "no devices found"
-        echo
-        warn "если телефон в режиме wireless debugging без USB — используй:"
-        printf '    %sscrcpy-multi --pair%s     (первое сопряжение)\n' "$CYN" "$R"
-        printf '    %sscrcpy-multi --connect <IP>:<PORT>%s\n' "$CYN" "$R"
-        echo
-        die "или подключи USB / зайди в хотспот телефона"
+        die "no devices found — plug in USB or join phone's hotspot" $EXIT_ERR_NO_DEVICE
     fi
 
-    ok "targets (${#targets[@]}):"
-    local i=0 t
-    for t in "${targets[@]}"; do i=$((i+1)); printf '    %s[%d]%s %s\n' "$DIM" "$i" "$R" "$t"; done
+    # Filter by only/exclude
+    local -a filtered_targets=()
+    local t
+    for t in "${targets[@]}"; do
+        # match against serial or model (need to get model)
+        local model
+        model=$(adb -s "$t" shell getprop ro.product.model 2>/dev/null | tr -d '\r' || true)
+        
+        if [[ -n "$only_pat" ]]; then
+            if ! [[ "$t" =~ $only_pat || "$model" =~ $only_pat ]]; then continue; fi
+        fi
+        if [[ -n "$exclude_pat" ]]; then
+            if [[ "$t" =~ $exclude_pat || "$model" =~ $exclude_pat ]]; then continue; fi
+        fi
+        filtered_targets+=("$t")
+    done
 
-    launch_all "${targets[@]}"
+    if [[ ${#filtered_targets[@]} -eq 0 ]]; then
+        die "no devices matched --only/--exclude filters" $EXIT_ERR_NO_DEVICE
+    fi
+
+    ok "targets (${#filtered_targets[@]}):"
+    local idx=0
+    for t in "${filtered_targets[@]}"; do 
+        idx=$((idx+1))
+        printf '    %s[%d]%s %s\n' "$DIM" "$idx" "$R" "$t"
+    done
+
+    launch_all "${filtered_targets[@]}"
 }
 
 main "$@"
