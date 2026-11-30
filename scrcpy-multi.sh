@@ -6,7 +6,7 @@
 set -euo pipefail
 
 readonly SELF="$(basename "$0")"
-readonly VERSION="2.2.0"
+readonly VERSION="2.4.0"
 readonly INSTALL_DIR="$HOME/.local/bin"
 readonly INSTALL_NAME="scrcpy-multi"
 readonly LOG_DIR="${TMPDIR:-/tmp}"
@@ -32,7 +32,7 @@ banner() {
     cat <<'EOF'
     ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
     █  scrcpy-multi  ·  wireless android  █
-    █  mirror driver                v2.2.0 █
+    █  mirror driver                v2.4.0 █
     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 EOF
     printf '%s\n\n' "$R"
@@ -59,6 +59,10 @@ usage() {
 ${B}usage${R}: $SELF [flags]
 
   (none)                scan devices, promote USB → Wi-Fi, launch
+  --audio               enable audio forwarding (default: off)
+  --no-audio            disable audio forwarding (default)
+  --audio-source <src>  output (default) | mic | playback
+  --fps                 print actual FPS to the session log
   --pair                pair new device via wireless debugging (Android 11+)
   --pair-qr             pair via QR code (Android 11+, needs adb-wifi-qr)
   --connect <IP:PORT>   connect to wireless-debugging address
@@ -74,15 +78,19 @@ ${B}usage${R}: $SELF [flags]
 ${B}filtering${R}:
   --only <pattern>      run ONLY matching devices (serial or model)
   --exclude <pattern>   EXCLUDE matching devices (serial or model)
+  --per-device <serial>=<args>  pass custom args to scrcpy for a specific device
 
 ${B}customization${R}:
   --scrcpy-args="..."   pass custom args to scrcpy (e.g. "--turn-screen-off")
 
 ${B}env${R}:
   SCRCPY_BIN, SCRCPY_MAX_SIZE, SCRCPY_BITRATE, SCRCPY_SHORTCUT_MOD
+  SCRCPY_AUDIO (0|1), SCRCPY_AUDIO_SOURCE (output|mic|playback)
+  SCRCPY_MAX_FPS (default: unlimited), SCRCPY_CODEC (h264|h265|av1)
 
 ${B}requirements${R}:
   adb (android-tools), scrcpy >=1.22, curl, bash >=4.2
+  Audio requires Android 11+ (API 30+); on Android 11 the screen must be unlocked.
 ${B}supported pm${R}: apt-get · dnf · pacman · zypper
 EOF
 }
@@ -151,9 +159,12 @@ scrcpy_version() {
 }
 version_ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
 
-scrcpy_flags() {
-    local ver; ver=$(scrcpy_version); [[ -z "$ver" ]] && ver="0.0.0"
+build_scrcpy_flags() {
+    local serial="${1:-}"
     local -a f=()
+    local ver; ver=$(scrcpy_version); [[ -z "$ver" ]] && ver="0.0.0"
+
+    # base flags
     version_ge "$ver" "1.22" && f+=(--no-audio)
     f+=(--max-size="${SCRCPY_MAX_SIZE:-1280}")
     if version_ge "$ver" "2.0"; then
@@ -162,6 +173,46 @@ scrcpy_flags() {
         f+=(--bit-rate="${SCRCPY_BITRATE:-4M}")
     fi
     [[ -n "${SCRCPY_SHORTCUT_MOD:-}" ]] && f+=(--shortcut-mod="${SCRCPY_SHORTCUT_MOD}")
+
+    # frame rate & codec (new)
+    [[ -n "${SCRCPY_MAX_FPS:-}" ]] && f+=(--max-fps="${SCRCPY_MAX_FPS}")
+    if [[ -n "${SCRCPY_CODEC:-}" ]]; then
+        if version_ge "$ver" "1.22"; then
+            f+=(--video-codec="${SCRCPY_CODEC}")
+        else
+            warn "scrcpy $ver < 1.22 — --video-codec not supported" >&2
+        fi
+    fi
+    [[ "${PRINT_FPS:-0}" -eq 1 ]] && f+=(--print-fps)
+
+    # audio flags (override base --no-audio if enabled)
+    local enable_audio="${SCRCPY_AUDIO:-0}"
+    local audio_src="${SCRCPY_AUDIO_SOURCE:-output}"
+    if [[ "$enable_audio" -eq 1 ]]; then
+        if version_ge "$ver" "1.22"; then
+            # remove the default --no-audio if present
+            local -a tmp=()
+            local item
+            for item in "${f[@]}"; do [[ "$item" == "--no-audio" ]] && continue; tmp+=("$item"); done
+            f=("${tmp[@]}")
+            f+=(--audio-source="$audio_src")
+        else
+            warn "scrcpy $ver < 1.22 — audio not supported, ignoring --audio" >&2
+        fi
+    fi
+
+    # per-device overrides
+    if [[ -n "$serial" && -n "${PER_DEVICE_ARGS[$serial]:-}" ]]; then
+        local -a dev_args=( ${PER_DEVICE_ARGS[$serial]} )
+        f+=("${dev_args[@]}")
+    fi
+
+    # global extra args
+    if [[ -n "${SCRCPY_EXTRA_ARGS:-}" ]]; then
+        local -a user_args=( ${SCRCPY_EXTRA_ARGS} )
+        f+=("${user_args[@]}")
+    fi
+
     printf '%s\n' "${f[@]}"
 }
 
@@ -190,7 +241,14 @@ gateway_probe() {
     [[ -z "$gw" ]] && return 1
     log "no devices; probing gateway $gw:5555" >&2
     adb connect "$gw:5555" &>/dev/null || return 1
-    echo "$gw:5555"
+    sleep 1
+    if adb devices | awk 'NR>1 {print $1 " " $2}' | grep -q "^$gw:5555 device$"; then
+        echo "$gw:5555"
+    else
+        warn "Gateway $gw is not an ADB device (or unauthorized)" >&2
+        adb disconnect "$gw:5555" &>/dev/null || true
+        return 1
+    fi
 }
 
 collect_targets() {
@@ -222,7 +280,6 @@ do_doctor() {
     log "environment diagnostics"
     local ok_cnt=0 fail_cnt=0
 
-    # 1. adb
     if command -v adb &>/dev/null; then
         ok "adb: $(adb --version | head -n1)"
         ok_cnt=$((ok_cnt+1))
@@ -231,7 +288,6 @@ do_doctor() {
         fail_cnt=$((fail_cnt+1))
     fi
 
-    # 2. scrcpy
     if SCRCPY=$(locate_scrcpy); then
         ok "scrcpy: $(scrcpy_version) ($SCRCPY)"
         ok_cnt=$((ok_cnt+1))
@@ -240,7 +296,6 @@ do_doctor() {
         fail_cnt=$((fail_cnt+1))
     fi
 
-    # 3. udev rules
     if [[ -f /etc/udev/rules.d/51-android.rules ]] || [[ -f /etc/udev/rules.d/51-android.rules.d/51-android.rules ]]; then
         ok "udev rules: found"
         ok_cnt=$((ok_cnt+1))
@@ -249,7 +304,6 @@ do_doctor() {
         fail_cnt=$((fail_cnt+1))
     fi
 
-    # 4. adb devices
     adb start-server &>/dev/null || true
     local devs
     devs=$(adb devices | grep -v "List of devices" | grep -v "^$" || true)
@@ -277,7 +331,6 @@ do_list() {
     fi
     adb start-server &>/dev/null || true
     
-    # Формат: Serial | Model | Connection
     printf "%s%-25s %-20s %s%s\n" "$B" "SERIAL" "MODEL" "CONNECTION" "$R"
     printf "%s───────────────────────── ──────────────────── ────────────%s\n" "$DIM" "$R"
     
@@ -295,16 +348,6 @@ do_list() {
 # ── launch ────────────────────────────────────────────────────────────
 launch_all() {
     local pids=() i=0 dev logf ver
-    local -a extra=()
-    while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(scrcpy_flags)
-
-    # append user custom args if any
-    if [[ -n "${SCRCPY_EXTRA_ARGS:-}" ]]; then
-        # shellcheck disable=SC2206
-        local -a user_args=( ${SCRCPY_EXTRA_ARGS} )
-        extra+=("${user_args[@]}")
-    fi
-
     ver=$(scrcpy_version)
     version_ge "${ver:-0}" "2.0" || warn "scrcpy $ver < 2.0 — camera mode unavailable"
 
@@ -313,6 +356,10 @@ launch_all() {
         i=$((i+1))
         logf="$LOG_DIR/scrcpy-multi-$i.log"
         : > "$logf"
+
+        local -a extra=()
+        while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(build_scrcpy_flags "$dev")
+
         log_stdout "spawn [$i] $dev  →  $logf"
         "$SCRCPY" -s "$dev" \
             --window-title "phone-$i" \
@@ -344,9 +391,6 @@ do_watch() {
     need adb
     ensure_scrcpy
 
-    local -a extra=()
-    while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(scrcpy_flags)
-
     declare -A active=()
     local counter=0 w
 
@@ -374,6 +418,8 @@ do_watch() {
                 ok "new device: $w  →  session $counter"
                 local logf="$LOG_DIR/scrcpy-multi-w$counter.log"
                 : > "$logf"
+                local -a extra=()
+                while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(build_scrcpy_flags "$w")
                 "$SCRCPY" -s "$w" \
                     --window-title "phone-$counter" \
                     ${extra[@]+"${extra[@]}"} \
@@ -494,18 +540,31 @@ do_install() {
 main() {
     local only_pat=""
     local exclude_pat=""
+    declare -gA PER_DEVICE_ARGS=()
 
-    # Pre-parse only/exclude/scrcpy-args so we don't have to shift in loop
+    # Pre-parse arguments
     local -a raw_args=("$@")
     local -a filtered_args=()
     local i=0
     while (( i < ${#raw_args[@]} )); do
         case "${raw_args[$i]}" in
-            --only)       only_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
-            --exclude)    exclude_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --audio)        SCRCPY_AUDIO=1; i=$((i+1)) ;;
+            --no-audio)     SCRCPY_AUDIO=0; i=$((i+1)) ;;
+            --audio-source) SCRCPY_AUDIO_SOURCE="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --fps)          PRINT_FPS=1; i=$((i+1)) ;;
+            --only)         only_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
+            --exclude)      exclude_pat="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
             --scrcpy-args=*) SCRCPY_EXTRA_ARGS="${raw_args[$i]#*=}"; i=$((i+1)) ;;
             --scrcpy-args)   SCRCPY_EXTRA_ARGS="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
-            *)            filtered_args+=("${raw_args[$i]}"); i=$((i+1)) ;;
+            --per-device)   
+                local pair="${raw_args[$((i+1))]:-}"
+                local serial="${pair%%=*}"
+                local args="${pair#*=}"
+                if [[ -n "$serial" && -n "$args" ]]; then
+                    PER_DEVICE_ARGS["$serial"]="$args"
+                fi
+                i=$((i+2)) ;;
+            *)              filtered_args+=("${raw_args[$i]}"); i=$((i+1)) ;;
         esac
     done
     set -- "${filtered_args[@]}"
@@ -554,7 +613,6 @@ main() {
     local -a filtered_targets=()
     local t
     for t in "${targets[@]}"; do
-        # match against serial or model (need to get model)
         local model
         model=$(adb -s "$t" shell getprop ro.product.model 2>/dev/null | tr -d '\r' || true)
         
