@@ -1,39 +1,17 @@
 # ── config ────────────────────────────────────────────────────────────
-# Парсер INI-файлов на чистом Bash.
-# Принимает имя профиля и применяет переменные.
 load_config() {
     local profile="${1:-default}"
     local cfg=""
+    if [[ -f "$SCRIPT_DIR/config.ini" ]]; then cfg="$SCRIPT_DIR/config.ini"
+    elif [[ -f "$HOME/.config/scrcpy-multi/config.ini" ]]; then cfg="$HOME/.config/scrcpy-multi/config.ini"
+    else return 0; fi
 
-    # 1. Ищем в папке проекта (там же, где лежит сам скрипт)
-    if [[ -f "$SCRIPT_DIR/config.ini" ]]; then
-        cfg="$SCRIPT_DIR/config.ini"
-    # 2. Если нет — ищем в домашней папке пользователя
-    elif [[ -f "$HOME/.config/scrcpy-multi/config.ini" ]]; then
-        cfg="$HOME/.config/scrcpy-multi/config.ini"
-    else
-        # Если конфига вообще нет, просто выходим (будут использоваться дефолты)
-        return 0
-    fi
-
-    local current_section=""
-    local key value
-
+    local current_section="" key value
     while IFS='=' read -r key value || [[ -n "$key" ]]; do
-        # Убираем пробелы по краям
-        key=$(echo "$key" | xargs)
-        value=$(echo "$value" | xargs)
-
-        # Пропускаем пустые строки и комменты
+        key=$(echo "$key" | xargs); value=$(echo "$value" | xargs)
         [[ -z "$key" || "$key" =~ ^# ]] && continue
+        if [[ "$key" =~ ^\[(.*)\]$ ]]; then current_section="${BASH_REMATCH[1]}"; continue; fi
 
-        # Проверяем, не сменилась ли секция [name]
-        if [[ "$key" =~ ^\[(.*)\]$ ]]; then
-            current_section="${BASH_REMATCH[1]}"
-            continue
-        fi
-
-        # Если мы в нужной секции, применяем настройку
         if [[ "$current_section" == "$profile" ]]; then
             case "$key" in
                 audio)         SCRCPY_AUDIO="$value" ;;
@@ -51,6 +29,8 @@ load_config() {
                 only)          ONLY_PATTERN="$value" ;;
                 keyboard)      SCRCPY_KEYBOARD="$value" ;;
                 hwdec)         SCRCPY_HWDEC="$value" ;;
+                auto_bitrate)  AUTO_BITRATE="$value" ;; # <-- ДОБАВИЛИ
+                turbo)         TURBO_MODE="$value" ;;    # <-- ДОБАВИЛИ
             esac
         fi
     done < "$cfg"

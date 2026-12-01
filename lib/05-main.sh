@@ -1,5 +1,7 @@
 # ── main ──────────────────────────────────────────────────────────────
 main() {
+    export AUTO_BITRATE="${AUTO_BITRATE:-1}"
+
     if [[ $# -eq 0 ]]; then
         do_tui
         exit $EXIT_OK
@@ -27,6 +29,7 @@ main() {
             --profile)      i=$((i+2)) ;;
             --turbo)        TURBO_MODE=1; i=$((i+1)) ;;
             --auto-bitrate) AUTO_BITRATE=1; i=$((i+1)) ;;
+            --no-auto-bitrate) AUTO_BITRATE=0; i=$((i+1)) ;;
             --audio)        SCRCPY_AUDIO=1; i=$((i+1)) ;;
             --no-audio)     SCRCPY_AUDIO=0; i=$((i+1)) ;;
             --audio-source) SCRCPY_AUDIO_SOURCE="${raw_args[$((i+1))]:-}"; i=$((i+2)) ;;
@@ -64,6 +67,7 @@ main() {
         --doctor)     do_doctor; exit $EXIT_OK ;;
         --list)       do_list; exit $EXIT_OK ;;
         --status)     do_status; exit $EXIT_OK ;;
+        --monitor)    do_monitor; exit $EXIT_OK ;;
         --clean)      do_clean; exit $EXIT_OK ;;
         --tui)        do_tui; exit $EXIT_OK ;;
         --forget)     need adb; do_forget; exit $EXIT_OK ;;

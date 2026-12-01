@@ -27,10 +27,59 @@ do_list() {
     adb devices -l | awk 'NR>1 && $2=="device" { serial=$1; model="unknown"; conn=(serial ~ /:/) ? "tcpip" : "usb"; for(i=3; i<=NF; i++) { if($i ~ /^model:/) { model=substr($i, 7) } } printf "%-25s %-20s %s\n", serial, model, conn }'
 }
 
+# ── status & monitor ──────────────────────────────────────────────────
+do_status() {
+    local -a targets=()
+    while IFS= read -r line; do [[ -n "$line" ]] && targets+=("$line"); done < <(collect_targets 2>/dev/null) || true
+    
+    if [[ ${#targets[@]} -eq 0 ]]; then
+        printf "\n%s[!] no devices found%s\n" "$YEL" "$R"
+        return 0
+    fi
+
+    printf "%s%-22s %-18s %-10s %-10s %-8s%s\n" "$B" "SERIAL" "MODEL" "BATTERY" "TEMP" "PING" "$R"
+    printf "%s────────────────────── ────────────────── ────────── ────────── ────────%s\n" "$DIM" "$R"
+
+    local dev
+    for dev in "${targets[@]}"; do
+        local model bat temp ping_time ip
+        model=$(adb -s "$dev" shell getprop ro.product.model 2>/dev/null | tr -d '\r' || echo "unknown")
+        
+        bat=$(adb -s "$dev" shell dumpsys battery 2>/dev/null | awk '/level/ {print $2}' | tr -d '\r')
+        [[ -z "$bat" ]] && bat="??"
+        
+        temp=$(adb -s "$dev" shell dumpsys battery 2>/dev/null | awk '/temperature/ {print $2/10}' | tr -d '\r')
+        [[ -z "$temp" ]] && temp="??"
+        [[ "$temp" != "??" ]] && temp="${temp}°C"
+        
+        if [[ "$dev" == *":"* ]]; then
+            ip="${dev%:*}"
+            ping_time=$(ping -c 1 -W 1 "$ip" 2>/dev/null | grep -oP 'time=\K[0-9.]+' || echo "offline")
+            [[ -n "$ping_time" && "$ping_time" != "offline" ]] && ping_time="${ping_time}ms"
+        else
+            ping_time="usb"
+        fi
+        
+        printf "%-22s %-18s %-10s %-10s %-8s\n" "$dev" "${model:0:17}" "$bat%" "$temp" "$ping_time"
+    done
+    echo
+}
+
+do_monitor() {
+    trap 'printf "\n%sMonitor stopped.%s\n" "$DIM" "$R"; return 0' INT TERM
+    while true; do
+        clear
+        banner
+        log "live monitor (ctrl-c to exit)"
+        do_status
+        sleep 2
+    done
+}
+
 # ── utilities ─────────────────────────────────────────────────────────
 do_clean() {
     log "cleaning up old logs and temp files..."
-    rm -f /tmp/scrcpy-multi-*.log /tmp/scrcpy-paste-* /tmp/scrcpy-multi.pids
+    rm -f /tmp/scrcpy-multi-*.log /tmp/scrcpy-paste-* /tmp/scrcpy-multi.pids /tmp/scrcpy-multi-stats.tmp
     ok "temp files cleaned"
 }
 
@@ -58,14 +107,11 @@ do_pull_file() {
 do_paste_text() {
     local text=""
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-        need wl-paste wl-clipboard
-        text=$(wl-paste -n 2>/dev/null)
+        need wl-paste wl-clipboard; text=$(wl-paste -n 2>/dev/null)
     else
-        need xclip
-        text=$(xclip -selection clipboard -o 2>/dev/null)
+        need xclip; text=$(xclip -selection clipboard -o 2>/dev/null)
     fi
     [[ -z "$text" ]] && { warn "clipboard is empty or not text"; return 1; }
-
     local escaped_text="${text// /%s}"
     for dev in "${TARGETS[@]}"; do
         log "pasting text to $dev..."
@@ -82,7 +128,6 @@ do_paste_clip() {
         need xclip; xclip -selection clipboard -t image/png -o > "$tmp_img" 2>/dev/null || { warn "no image in clipboard"; return 1; }
     fi
     [[ ! -s "$tmp_img" ]] && { warn "clipboard image is empty"; return 1; }
-
     for dev in "${TARGETS[@]}"; do
         local remote_path="/sdcard/Download/clip_$(date +%Y%m%d_%H%M%S).png"
         adb -s "$dev" push "$tmp_img" "$remote_path" >/dev/null && ok "$dev: image saved"
@@ -109,54 +154,82 @@ do_install_apk() {
 
 # ── TUI Menu ──────────────────────────────────────────────────────────
 do_tui() {
-    local choice
+    local choice=""
+    local MONITOR_PID=""
+    local stats_file="/tmp/scrcpy-multi-stats.tmp"
+    local trap_cmd='kill "$MONITOR_PID" 2>/dev/null || true; rm -f "$stats_file"; clear; exit 0'
+
+    # Запускаем фоновый сборщик статистики
+    ( while true; do do_status > "$stats_file" 2>/dev/null; sleep 2; done ) &
+    MONITOR_PID=$!
+
+    trap "$trap_cmd" INT TERM
+
     while true; do
         clear
         banner
-        printf '  %s1)%s Start Mirroring\n' "$CYN" "$R"
-        printf '  %s2)%s Device Status\n' "$CYN" "$R"
-        printf '  %s3)%s Take Screenshot (save to ~/Pictures)\n' "$CYN" "$R"
-        printf '  %s4)%s Paste Text from PC\n' "$CYN" "$R"
-        printf '  %s5)%s Paste Image from PC\n' "$CYN" "$R"
-        printf '  %s6)%s Push File to Phone\n' "$CYN" "$R"
-        printf '  %s7)%s Pull File from Phone\n' "$CYN" "$R"
-        printf '  %s8)%s Clean Logs/Temp\n' "$CYN" "$R"
-        printf '  %s9)%s Exit\n' "$CYN" "$R"
-        printf '\n'
-        read -rp "Select option [1-9]: " choice
+        
+        # Выводим статус (читаем из кэша)
+        if [[ -f "$stats_file" ]]; then
+            cat "$stats_file"
+        else
+            echo -e "${DIM}Loading stats...${R}\n"
+        fi
 
-        # Собираем устройства перед действиями, требующими устройств
-        if [[ "$choice" =~ ^[1-7]$ ]]; then
+        printf "%s────────────────────────────────────────────────────────%s\n" "$DIM" "$R"
+        printf '  %s1)%s Start Mirroring\n' "$CYN" "$R"
+        printf '  %s2)%s Take Screenshot (save to ~/Pictures)\n' "$CYN" "$R"
+        printf '  %s3)%s Paste Text from PC\n' "$CYN" "$R"
+        printf '  %s4)%s Paste Image from PC\n' "$CYN" "$R"
+        printf '  %s5)%s Push File to Phone\n' "$CYN" "$R"
+        printf '  %s6)%s Pull File from Phone\n' "$CYN" "$R"
+        printf '  %s7)%s Clean Logs/Temp\n' "$CYN" "$R"
+        printf '  %s8)%s Exit\n' "$CYN" "$R"
+        printf '\n'
+        
+        # Ждем ввода 1 секунду. Если таймаут (|| true) - цикл обновится.
+        read -t 1 -n 1 -rp "Select option [1-8]: " choice || true
+        if [[ -z "$choice" ]]; then continue; fi
+
+        echo
+
+        if [[ "$choice" =~ ^[1-6]$ ]]; then
             TARGETS=()
             while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets)
             if [[ ${#TARGETS[@]} -eq 0 ]]; then
                 warn "No devices connected."
-                read -rp "Press Enter to return..."
+                read -rp "Press Enter to return..." || true
                 continue
             fi
         fi
 
         case $choice in
-            1) launch_all "${TARGETS[@]}" ;;
-            2) do_status ;;
-            3) do_screenshot "$HOME/Pictures" ;;
-            4) do_paste_text ;;
-            5) do_paste_clip ;;
-            6) 
-                read -rp "Path to local file: " fpath
+            1) 
+                # Сохраняем текущий trap и запускаем зеркало
+                launch_all "${TARGETS[@]}"
+                # launch_all сам восстановит trap
+                ;;
+            2) do_screenshot "$HOME/Pictures"; read -rp "Press Enter..." || true;;
+            3) do_paste_text; read -rp "Press Enter..." || true;;
+            4) do_paste_clip; read -rp "Press Enter..." || true;;
+            5) 
+                read -rp "Path to local file: " fpath || true
                 if [[ -n "$fpath" ]]; then do_push_file "$fpath"; fi
+                read -rp "Press Enter..." || true
                 ;;
-            7) 
-                read -rp "Remote path (e.g., /sdcard/DCIM): " rpath
+            6) 
+                read -rp "Remote path (e.g., /sdcard/DCIM): " rpath || true
                 if [[ -n "$rpath" ]]; then do_pull_file "$rpath"; fi
+                read -rp "Press Enter..." || true
                 ;;
-            8) do_clean ;;
-            9) break ;;
-            *) warn "Invalid option" ;;
+            7) do_clean; read -rp "Press Enter..." || true;;
+            8) 
+                kill "$MONITOR_PID" 2>/dev/null || true
+                rm -f "$stats_file"
+                exit 0 
+                ;;
+            *) ;;
         esac
-
-        echo
-        read -rp "Press Enter to return to menu..."
     done
 }
 
@@ -165,6 +238,9 @@ launch_all() {
     local pids=() i=0 dev logf ver
     TARGETS=("$@")
     ver=$(scrcpy_version)
+
+    local old_trap
+    old_trap=$(trap -p INT)
 
     rm -f "$LOG_DIR/scrcpy-multi.pids"
     for dev in "${TARGETS[@]}"; do
@@ -188,10 +264,15 @@ launch_all() {
     ok "${#TARGETS[@]} session(s) live. Press Ctrl+C to stop."
     show_controls
     
-    # Убираем exit 0, чтобы скрипт не завершался, а возвращался в TUI или консоль
-    trap 'pkill -P $$ tail 2>/dev/null || true; if [[ -f "$LOG_DIR/scrcpy-multi.pids" ]]; then kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; fi' INT TERM
+    trap 'pkill -P $$ tail 2>/dev/null || true; if [[ -f "$LOG_DIR/scrcpy-multi.pids" ]]; then kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; fi; return 0' INT TERM
     wait
-    trap - INT TERM
+    
+    # Восстанавливаем trap TUI
+    if [[ -n "$old_trap" ]]; then
+        eval "$old_trap"
+    else
+        trap - INT TERM
+    fi
 }
 
 apply_grid() {

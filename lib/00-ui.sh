@@ -35,6 +35,7 @@ ${B}usage${R}: $SELF [flags]
   --profile <name>      load settings from config.ini
   --turbo               max quality (high bitrate, 60fps, 1080p)
   --auto-bitrate        check ping and drop quality if Wi-Fi is slow
+  --no-auto-bitrate     disable auto-bitrate
   --audio               enable audio forwarding
   --keyboard <mode>     keyboard mode (sdk, uhid, disabled)
   --hwdec <mode>        hardware decode (auto, vaapi, disabled)
@@ -43,7 +44,8 @@ ${B}usage${R}: $SELF [flags]
   --only <pattern>      filter devices
 
 ${B}utilities${R}:
-  --status              show battery, temperature, ping, and model
+  --monitor             live terminal dashboard (like htop, ctrl-c to exit)
+  --status              show one-time battery, temperature, ping, and model
   --tui                 launch interactive menu
   --clean               delete old logs and temp files
   --push-file <file>    push file to /sdcard/Download/ on all devices
