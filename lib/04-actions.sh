@@ -36,7 +36,7 @@ do_clean() {
 
 do_push_file() {
     local local_file=$1
-    [[ -z "$local_file" || ! -f "$local_file" ]] && die "file not found: $local_file" $EXIT_ERR_DEP
+    [[ -z "$local_file" || ! -f "$local_file" ]] && { warn "file not found: $local_file"; return 1; }
     for dev in "${TARGETS[@]}"; do
         local remote_path="/sdcard/Download/$(basename "$local_file")"
         log "push $local_file → $dev:$remote_path"
@@ -46,7 +46,7 @@ do_push_file() {
 
 do_pull_file() {
     local remote_path=$1
-    [[ -z "$remote_path" ]] && die "usage: $SELF --pull-file <remote>" $EXIT_ERR_DEP
+    [[ -z "$remote_path" ]] && { warn "remote path is empty"; return 1; }
     local local_dir="./downloads"
     mkdir -p "$local_dir"
     for dev in "${TARGETS[@]}"; do
@@ -64,9 +64,8 @@ do_paste_text() {
         need xclip
         text=$(xclip -selection clipboard -o 2>/dev/null)
     fi
-    [[ -z "$text" ]] && die "clipboard is empty or not text" $EXIT_ERR_DEP
+    [[ -z "$text" ]] && { warn "clipboard is empty or not text"; return 1; }
 
-    # Заменяем пробелы на %s для adb shell input
     local escaped_text="${text// /%s}"
     for dev in "${TARGETS[@]}"; do
         log "pasting text to $dev..."
@@ -78,11 +77,11 @@ do_paste_text() {
 do_paste_clip() {
     local tmp_img="/tmp/scrcpy-paste-$$.png"
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-        need wl-paste wl-clipboard; wl-paste -t image/png > "$tmp_img" 2>/dev/null || die "no image in clipboard" $EXIT_ERR_DEP
+        need wl-paste wl-clipboard; wl-paste -t image/png > "$tmp_img" 2>/dev/null || { warn "no image in clipboard"; return 1; }
     else
-        need xclip; xclip -selection clipboard -t image/png -o > "$tmp_img" 2>/dev/null || die "no image in clipboard" $EXIT_ERR_DEP
+        need xclip; xclip -selection clipboard -t image/png -o > "$tmp_img" 2>/dev/null || { warn "no image in clipboard"; return 1; }
     fi
-    [[ ! -s "$tmp_img" ]] && die "clipboard image is empty" $EXIT_ERR_DEP
+    [[ ! -s "$tmp_img" ]] && { warn "clipboard image is empty"; return 1; }
 
     for dev in "${TARGETS[@]}"; do
         local remote_path="/sdcard/Download/clip_$(date +%Y%m%d_%H%M%S).png"
@@ -101,7 +100,7 @@ do_screenshot() {
 }
 
 do_install_apk() {
-    local apk=$1; [[ -z "$apk" || ! -f "$apk" ]] && die "APK not found" $EXIT_ERR_DEP
+    local apk=$1; [[ -z "$apk" || ! -f "$apk" ]] && { warn "APK not found"; return 1; }
     for dev in "${TARGETS[@]}"; do
         log "install $apk on $dev"
         if adb -s "$dev" install -r "$apk" | grep -q "Success"; then ok "$dev: SUCCESS"; else warn "$dev: FAILED"; fi
@@ -110,31 +109,54 @@ do_install_apk() {
 
 # ── TUI Menu ──────────────────────────────────────────────────────────
 do_tui() {
+    local choice
     while true; do
+        clear
         banner
-        echo "1) Start Mirroring"
-        echo "2) Device Status"
-        echo "3) Take Screenshot (save to ~/Pictures)"
-        echo "4) Paste Text from PC"
-        echo "5) Paste Image from PC"
-        echo "6) Push File to Phone"
-        echo "7) Pull File from Phone"
-        echo "8) Clean Logs/Temp"
-        echo "9) Exit"
+        printf '  %s1)%s Start Mirroring\n' "$CYN" "$R"
+        printf '  %s2)%s Device Status\n' "$CYN" "$R"
+        printf '  %s3)%s Take Screenshot (save to ~/Pictures)\n' "$CYN" "$R"
+        printf '  %s4)%s Paste Text from PC\n' "$CYN" "$R"
+        printf '  %s5)%s Paste Image from PC\n' "$CYN" "$R"
+        printf '  %s6)%s Push File to Phone\n' "$CYN" "$R"
+        printf '  %s7)%s Pull File from Phone\n' "$CYN" "$R"
+        printf '  %s8)%s Clean Logs/Temp\n' "$CYN" "$R"
+        printf '  %s9)%s Exit\n' "$CYN" "$R"
+        printf '\n'
         read -rp "Select option [1-9]: " choice
+
+        # Собираем устройства перед действиями, требующими устройств
+        if [[ "$choice" =~ ^[1-7]$ ]]; then
+            TARGETS=()
+            while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets)
+            if [[ ${#TARGETS[@]} -eq 0 ]]; then
+                warn "No devices connected."
+                read -rp "Press Enter to return..."
+                continue
+            fi
+        fi
+
         case $choice in
-            1) TARGETS=(); while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets); launch_all "${TARGETS[@]}";;
+            1) launch_all "${TARGETS[@]}" ;;
             2) do_status ;;
-            3) TARGETS=(); while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets); do_screenshot "$HOME/Pictures";;
-            4) TARGETS=(); while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets); do_paste_text ;;
-            5) TARGETS=(); while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets); do_paste_clip ;;
-            6) read -rp "Path to file: " fpath; TARGETS=(); while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets); do_push_file "$fpath" ;;
-            7) read -rp "Remote path: " rpath; TARGETS=(); while IFS= read -r line; do [[ -n "$line" ]] && TARGETS+=("$line"); done < <(collect_targets); do_pull_file "$rpath" ;;
+            3) do_screenshot "$HOME/Pictures" ;;
+            4) do_paste_text ;;
+            5) do_paste_clip ;;
+            6) 
+                read -rp "Path to local file: " fpath
+                if [[ -n "$fpath" ]]; then do_push_file "$fpath"; fi
+                ;;
+            7) 
+                read -rp "Remote path (e.g., /sdcard/DCIM): " rpath
+                if [[ -n "$rpath" ]]; then do_pull_file "$rpath"; fi
+                ;;
             8) do_clean ;;
-            9) exit 0 ;;
-            *) warn "invalid option" ;;
+            9) break ;;
+            *) warn "Invalid option" ;;
         esac
-        echo; read -rp "Press Enter to continue..."
+
+        echo
+        read -rp "Press Enter to return to menu..."
     done
 }
 
@@ -162,10 +184,14 @@ launch_all() {
     if [[ "${SCRCPY_NOTIFY:-0}" -eq 1 ]] && command -v notify-send &>/dev/null; then notify-send "scrcpy-multi" "${#TARGETS[@]} device(s) mirrored"; fi
     [[ "${SCRCPY_GRID:-0}" -eq 1 ]] && apply_grid "${#TARGETS[@]}"
     [[ "${PRINT_LOGS:-0}" -eq 1 ]] && tail -f "$LOG_DIR/scrcpy-multi-1.log" &
-    ok "${#TARGETS[@]} session(s) live"
+    
+    ok "${#TARGETS[@]} session(s) live. Press Ctrl+C to stop."
     show_controls
-    trap 'pkill -P $$ tail 2>/dev/null || true; kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; exit 0' INT TERM
+    
+    # Убираем exit 0, чтобы скрипт не завершался, а возвращался в TUI или консоль
+    trap 'pkill -P $$ tail 2>/dev/null || true; if [[ -f "$LOG_DIR/scrcpy-multi.pids" ]]; then kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; fi' INT TERM
     wait
+    trap - INT TERM
 }
 
 apply_grid() {
