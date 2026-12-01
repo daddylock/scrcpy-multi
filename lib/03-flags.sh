@@ -1,5 +1,6 @@
 # ── version-aware flags ───────────────────────────────────────────────
 scrcpy_version() {
+    [[ -z "${SCRCPY:-}" ]] && echo "0.0.0" && return
     "$SCRCPY" --version 2>/dev/null | awk 'NR==1 {for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+/) {print $i; exit}}'
 }
 version_ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
@@ -13,7 +14,6 @@ check_auto_bitrate() {
     local ping_time
     ping_time=$(ping -c 1 -W 1 "$ip" 2>/dev/null | grep -oP 'time=\K[0-9.]+' || echo "999")
 
-    # Если пинг больше 25мс, скидываем качество
     if awk "BEGIN {exit !($ping_time > 25)}"; then
         warn "High latency ($ping_time ms) to $dev — auto-dropping quality" >&2
         export SCRCPY_BITRATE="2M"
@@ -27,7 +27,6 @@ build_scrcpy_flags() {
     local -a f=()
     local ver; ver=$(scrcpy_version); [[ -z "$ver" ]] && ver="0.0.0"
 
-    # Турбо-режим переопределяет всё
     if [[ "${TURBO_MODE:-0}" -eq 1 ]]; then
         export SCRCPY_BITRATE="16M"
         export SCRCPY_MAX_FPS="60"

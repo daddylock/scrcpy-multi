@@ -22,39 +22,20 @@
 
 No apps on the phone. No root. No telemetry. Just shell.
 
-### Platform support
-
-| Platform | Script              | Deps install                | Status      |
-|----------|---------------------|-----------------------------|-------------|
-| Linux    | `scrcpy-multi.sh`   | apt · dnf · pacman · zypper | ✅ tested   |
-
 ### Features
 
-- **zero-config** — on same Wi-Fi as the phone (or its hotspot), it just works
-- **multi-device** — two phones? three? one window each
-- **auto Wi-Fi promotion** — USB in, Wi-Fi out, cable unplugged in one command
-- **audio forwarding** — `--audio` sends sound to PC (Android 11+)
-- **FPS control** — `SCRCPY_MAX_FPS=60` to cap frame rate
-- **codec selection** — `SCRCPY_CODEC=h265` for better quality at same bitrate
-- **watch mode** — `--watch` auto-launches a window whenever a device appears
-- **QR pairing** — `--pair-qr` pairs via QR code (Android 11+)
-- **log tailing** — `--logs [N]` follows session logs live
-- **doctor** — `--doctor` checks adb, scrcpy, udev and device health
-- **filtering** — `--only <pat>` / `--exclude <pat>` to run only specific devices
-- **per-device args** — `--per-device <serial>=<args>` for custom scrcpy flags per device
-- **custom args** — `--scrcpy-args="--turn-screen-off"` to pass anything to scrcpy
-
-### Architecture
-
-To keep the codebase maintainable, `scrcpy-multi` is heavily modularized. The main script is just a tiny entrypoint:
-
-- `scrcpy-multi.sh` — main entry point & `lib` loader
-- `lib/00-ui.sh` — colors, logs, banner, help text
-- `lib/01-deps.sh` — dependency checks (adb, scrcpy) & auto-install
-- `lib/02-devices.sh` — ADB logic (USB promotion, gateway probe, target collection)
-- `lib/03-flags.sh` — version-aware scrcpy argument builder
-- `lib/04-actions.sh` — core commands (doctor, list, launch, watch, pair, etc.)
-- `lib/05-main.sh` — CLI argument parsing & routing
+- **Interactive TUI** — run without arguments to get a live dashboard with menus
+- **Live Monitoring** — `--monitor` shows battery, temperature, and ping in real-time
+- **Auto-Bitrate** — checks ping and automatically drops quality if Wi-Fi is weak
+- **Clipboard support** — `--paste-text` and `--paste-clip` push PC clipboard to phone
+- **Multi-device** — two phones? three? one window each
+- **Auto Wi-Fi promotion** — USB in, Wi-Fi out, cable unplugged in one command
+- **Audio forwarding** — `--audio` sends sound to PC (Android 11+)
+- **Profiles** — load settings from `config.ini` (`--profile dev`, `--profile recording`)
+- **uhid keyboard** — native Cyrillic and special character support out of the box
+- **File transfer** — push/pull files and install APKs on all devices at once
+- **Auto-reconnect** — if Wi-Fi drops, the window pops back up automatically
+- **Modular architecture** — no 600-line spaghetti. Every function has its own file in `lib/`.
 
 ### Install
 
@@ -69,14 +50,59 @@ source ~/.bashrc
 ### Usage
 
 ```bash
-scrcpy-multi                        # auto-scan, promote, launch
+scrcpy-multi                        # launch interactive TUI menu
+scrcpy-multi --monitor              # live dashboard (like htop)
+scrcpy-multi --profile dev          # load dev profile from config.ini
 scrcpy-multi --audio                # with sound
-scrcpy-multi --fps                  # print real FPS to log
-scrcpy-multi --list                 # what adb currently sees
+scrcpy-multi --status               # one-time stats (battery, temp, ping)
 scrcpy-multi --doctor               # environment check
 scrcpy-multi --watch                # auto-launch on plug-in
 scrcpy-multi --stop                 # kill every session
-scrcpy-multi --install              # symlink into ~/.local/bin
+```
+
+### Utilities
+
+```bash
+scrcpy-multi --paste-text               # paste PC text to phone
+scrcpy-multi --paste-clip               # push PC image to /sdcard/Download/
+scrcpy-multi --screenshot ~/Pictures    # take screenshot from all devices
+scrcpy-multi --push-file ./file.txt     # push file to all devices
+scrcpy-multi --pull-file /sdcard/DCIM   # pull folder from all devices
+scrcpy-multi --install-apk app.apk      # install APK on all devices
+scrcpy-multi --clean                    # clean temp files and logs
+```
+
+### Config & Profiles
+
+Edit `config.ini` in the project root to set up your default flags. Profiles allow you to switch contexts instantly.
+
+```ini
+[default]
+audio = 0
+max_size = 1280
+notify = 1
+auto_bitrate = 1
+
+[dev]
+audio = 1
+logs = 1
+reconnect = 1
+max_fps = 60
+keyboard = uhid
+hwdec = disabled
+
+[recording]
+audio = 1
+max_size = 1920
+bitrate = 16M
+codec = h265
+record = ~/Videos/scrcpy_record_%d.mp4
+
+[badwifi]
+audio = 0
+max_size = 1024
+bitrate = 2M
+max_fps = 30
 ```
 
 ### Hotkeys (inside scrcpy window)
@@ -93,77 +119,19 @@ scrcpy-multi --install              # symlink into ~/.local/bin
 | `Alt+R`       | Rotate                          |
 | `Alt+F`       | Fullscreen                      |
 | `Alt+Q`       | Close window                    |
+| `Alt+K`       | Open hardware keyboard settings |
 | `Ctrl+Shift+V`| Paste PC clipboard into phone   |
-
-Change modifier: `SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi`.
-
-### Audio forwarding
-
-Audio works on **Android 11+**. On Android 12+ it just works; on Android 11 you must unlock the screen before launching.
-
-```bash
-scrcpy-multi --audio
-# or choose source:
-scrcpy-multi --audio --audio-source=mic
-scrcpy-multi --audio --audio-source=playback
-```
-
-### Frame rate & quality
-
-```bash
-# Limit max FPS (default: unlimited)
-SCRCPY_MAX_FPS=60 scrcpy-multi
-
-# Use H.265 (better quality per bit, slightly more latency)
-SCRCPY_CODEC=h265 scrcpy-multi
-
-# Increase bitrate for sharper image
-SCRCPY_BITRATE=12M scrcpy-multi
-
-# Print real FPS to log (see /tmp/scrcpy-multi-1.log)
-scrcpy-multi --fps
-```
-
-### Command templates (quick start)
-
-Copy-paste these snippets to try different features without remembering all flags.
-
-| Scenario | Command |
-|----------|---------|
-| **Default** (mirror, no audio) | `scrcpy-multi` |
-| **With sound** | `scrcpy-multi --audio` |
-| **High quality** (H.265, 60fps, 12M) | `SCRCPY_CODEC=h265 SCRCPY_MAX_FPS=60 SCRCPY_BITRATE=12M scrcpy-multi --audio` |
-| **Low latency** (weak Wi-Fi) | `SCRCPY_MAX_SIZE=1024 SCRCPY_BITRATE=2M scrcpy-multi` |
-| **Only one device** (by serial) | `scrcpy-multi --only 088793725Q001101` |
-| **Exclude one device** | `scrcpy-multi --exclude 088793725Q001101` |
-| **Custom args** (turn screen off) | `scrcpy-multi --scrcpy-args="--turn-screen-off"` |
-| **Per-device audio** | `scrcpy-multi --audio --per-device 088793725Q001101="--audio-source=mic"` |
-| **List devices** | `scrcpy-multi --list` |
-| **Diagnostics** | `scrcpy-multi --doctor` |
-| **Watch mode** | `scrcpy-multi --watch` |
-| **QR pairing** | `scrcpy-multi --pair-qr` |
-
-### How it works
-
-1. `adb start-server`
-2. for each **USB** serial → read `ip route` inside device → grab `wlan0` source IP
-3. `adb tcpip 5555` → `adb connect <ip>:5555`
-4. fallback to host **default gateway** if no devices seen (hotspot case)
-5. `scrcpy -s <serial>` in parallel, one process per target, one log per target
 
 ### Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `insufficient permissions for device` (Linux) | `sudo usermod -aG plugdev $USER`, re-login |
-| `device unauthorized` | unlock phone, tap *Allow* |
-| `Connection refused` on `:5555` | PC and phone on different subnets |
-| `scrcpy: unrecognized option` | old scrcpy; static build is preferred |
-| Window opens but black | close games/camera on phone |
-| `session died` at launch | check log path printed above |
-| **`Alt+H` etc. do nothing** | use `Alt`, not `Ctrl`; ensure window focus |
-| **Audio not working** | Android 11+ required; unlock screen on Android 11 |
-| **QR pairing hangs** | mDNS blocked (hotspot / client isolation); use USB workflow |
+| **Phone not found** | Run `scrcpy-multi --doctor`. Unlock phone, tap *Allow* on USB prompt. |
+| **Cyrillic doesn't type** | `scrcpy` uses `uhid` by default. Press `Alt+K` in the mirror window to open keyboard settings on Android and add the Russian layout. |
+| **Input lag over Wi-Fi** | Connect PC and phone to 5GHz. Try `--no-auto-bitrate` and manually set `SCRCPY_MAX_FPS=30`. |
+| `device unauthorized` | Unlock phone, tap *Allow* on the USB-debug prompt. |
+| `Connection refused` on `:5555` | PC and phone on different subnets — join phone's hotspot. |
+| `session died` at launch | Check log path printed above (`/tmp/scrcpy-multi-N.log`). |
 
 ### License
 
@@ -186,39 +154,20 @@ Built by [@daddylock](https://github.com/daddylock)
 
 Никаких приложений на телефоне. Без root. Без телеметрии. Просто шелл.
 
-### Поддержка платформ
-
-| Платформа | Скрипт              | Установка зависимостей       | Статус          |
-|-----------|---------------------|------------------------------|-----------------|
-| Linux     | `scrcpy-multi.sh`   | apt · dnf · pacman · zypper  | ✅ проверено    |
-
 ### Фишки
 
-- **zero-config** — если ты в одной Wi-Fi с телефоном (или в его хотспоте) — работает из коробки
-- **мультидевайс** — два телефона? три? — по окну на каждый
-- **авто Wi-Fi** — вставил USB, вынул USB, уже по воздуху, одной командой
-- **передача звука** — `--audio` отправляет звук на ПК (Android 11+)
-- **контроль FPS** — `SCRCPY_MAX_FPS=60` ограничивает частоту кадров
-- **выбор кодека** — `SCRCPY_CODEC=h265` для лучшего качества при том же битрейте
-- **watch mode** — `--watch` сам открывает окно, когда появляется устройство
-- **QR-спаривание** — `--pair-qr` через QR-код (Android 11+)
-- **логи** — `--logs [N]` следит за логом сессии в реальном времени
-- **doctor** — `--doctor` проверяет adb, scrcpy, udev и устройства
-- **фильтрация** — `--only <pat>` / `--exclude <pat>` для выбора конкретных устройств
-- **аргументы для конкретного устройства** — `--per-device <serial>=<args>`
-- **кастомные аргументы** — `--scrcpy-args="--turn-screen-off"`
-
-### Архитектура
-
-Чтобы код было легко поддерживать, `scrcpy-multi` разбит на модули. Главный файл — это просто тонкая точка входа:
-
-- `scrcpy-multi.sh` — главная точка входа и загрузчик `lib`
-- `lib/00-ui.sh` — цвета, логи, баннер, справка
-- `lib/01-deps.sh` — проверка и установка зависимостей
-- `lib/02-devices.sh` — логика ADB (promote, gateway probe)
-- `lib/03-flags.sh` — сборка аргументов scrcpy под версию
-- `lib/04-actions.sh` — doctor, list, launch, watch, pair
-- `lib/05-main.sh` — парсер аргументов и роутинг
+- **Интерактивный TUI** — запусти без аргументов, чтобы получить меню и живой дашборд
+- **Живой мониторинг** — `--monitor` показывает батарею, температуру и пинг в реальном времени
+- **Авто-битрейт** — пингует устройство и скидывает качество, если Wi-Fi плохой
+- **Работа с буфером** — `--paste-text` и `--paste-clip` кидают текст/картинки с ПК на телефон
+- **Мультидевайс** — два телефона? три? — по окну на каждый
+- **Авто Wi-Fi** — вставил USB, вынул USB, уже по воздуху, одной командой
+- **Передача звука** — `--audio` отправляет звук на ПК (Android 11+)
+- **Профили** — загрузка настроек из `config.ini` (`--profile dev`, `--profile recording`)
+- **uhid клавиатура** — поддержка кириллицы и спецсимволов из коробки
+- **Передача файлов** — push/pull и установка APK на все телефоны разом
+- **Авто-реконнект** — если Wi-Fi моргнул, окно само поднимется
+- **Модульность** — никакой каши из 600 строк. Каждая функция в своём файле в `lib/`.
 
 ### Установка
 
@@ -233,14 +182,59 @@ source ~/.bashrc
 ### Использование
 
 ```bash
-scrcpy-multi                        # автоскан, промоушен, запуск
+scrcpy-multi                        # запуск интерактивного TUI-меню
+scrcpy-multi --monitor              # живой дашборд (как htop)
+scrcpy-multi --profile dev          # загрузить профиль dev из config.ini
 scrcpy-multi --audio                # со звуком
-scrcpy-multi --fps                  # выводит реальный FPS в лог
-scrcpy-multi --list                 # что сейчас видит adb
+scrcpy-multi --status               # разовый статус (батарея, температура, пинг)
 scrcpy-multi --doctor               # проверка окружения
 scrcpy-multi --watch                # авто-запуск при подключении
 scrcpy-multi --stop                 # убить все сессии
-scrcpy-multi --install              # симлинк в ~/.local/bin
+```
+
+### Утилиты
+
+```bash
+scrcpy-multi --paste-text               # вставить текст с ПК в телефон
+scrcpy-multi --paste-clip               # закинуть картинку с ПК в /sdcard/Download/
+scrcpy-multi --screenshot ~/Pictures    # скриншот со всех устройств
+scrcpy-multi --push-file ./file.txt     # закинуть файл на все телефоны
+scrcpy-multi --pull-file /sdcard/DCIM   # скачать папку со всех телефонов
+scrcpy-multi --install-apk app.apk      # установить APK на все телефоны
+scrcpy-multi --clean                    # очистить временные файлы и логи
+```
+
+### Конфиг и Профили
+
+Отредактируй `config.ini` в корне проекта, чтобы задать флаги по умолчанию. Профили позволяют мгновенно переключать контекст.
+
+```ini
+[default]
+audio = 0
+max_size = 1280
+notify = 1
+auto_bitrate = 1
+
+[dev]
+audio = 1
+logs = 1
+reconnect = 1
+max_fps = 60
+keyboard = uhid
+hwdec = disabled
+
+[recording]
+audio = 1
+max_size = 1920
+bitrate = 16M
+codec = h265
+record = ~/Videos/scrcpy_record_%d.mp4
+
+[badwifi]
+audio = 0
+max_size = 1024
+bitrate = 2M
+max_fps = 30
 ```
 
 ### Горячие клавиши (в окне scrcpy)
@@ -257,77 +251,19 @@ scrcpy-multi --install              # симлинк в ~/.local/bin
 | `Alt+R`       | Повернуть                       |
 | `Alt+F`       | Во весь экран                   |
 | `Alt+Q`       | Закрыть окно                    |
+| `Alt+K`       | Открыть настройки клавиатуры на телефоне |
 | `Ctrl+Shift+V`| Вставить буфер обмена с ПК      |
-
-Сменить модификатор: `SCRCPY_SHORTCUT_MOD=lctrl scrcpy-multi`.
-
-### Передача звука
-
-Звук работает на **Android 11+**. На Android 12+ работает сразу; на Android 11 нужно разблокировать экран перед запуском.
-
-```bash
-scrcpy-multi --audio
-# или выбрать источник:
-scrcpy-multi --audio --audio-source=mic
-scrcpy-multi --audio --audio-source=playback
-```
-
-### Частота кадров и качество
-
-```bash
-# Ограничить максимальный FPS (по умолчанию: без ограничений)
-SCRCPY_MAX_FPS=60 scrcpy-multi
-
-# Использовать H.265 (лучше качество, чуть больше задержка)
-SCRCPY_CODEC=h265 scrcpy-multi
-
-# Увеличить битрейт для более четкой картинки
-SCRCPY_BITRATE=12M scrcpy-multi
-
-# Выводить реальный FPS в лог (см. /tmp/scrcpy-multi-1.log)
-scrcpy-multi --fps
-```
-
-### Шаблоны команд (быстрый старт)
-
-Копируй и вставляй, чтобы попробовать разные фичи без запоминания всех флагов.
-
-| Сценарий | Команда |
-|----------|---------|
-| **По умолчанию** (зеркало, без звука) | `scrcpy-multi` |
-| **Со звуком** | `scrcpy-multi --audio` |
-| **Высокое качество** (H.265, 60fps, 12M) | `SCRCPY_CODEC=h265 SCRCPY_MAX_FPS=60 SCRCPY_BITRATE=12M scrcpy-multi --audio` |
-| **Низкая задержка** (слабый Wi-Fi) | `SCRCPY_MAX_SIZE=1024 SCRCPY_BITRATE=2M scrcpy-multi` |
-| **Только одно устройство** (по серийнику) | `scrcpy-multi --only 088793725Q001101` |
-| **Исключить устройство** | `scrcpy-multi --exclude 088793725Q001101` |
-| **Кастомные аргументы** (выключить экран) | `scrcpy-multi --scrcpy-args="--turn-screen-off"` |
-| **Звук для конкретного устройства** | `scrcpy-multi --audio --per-device 088793725Q001101="--audio-source=mic"` |
-| **Список устройств** | `scrcpy-multi --list` |
-| **Диагностика** | `scrcpy-multi --doctor` |
-| **Watch mode** | `scrcpy-multi --watch` |
-| **QR-спаривание** | `scrcpy-multi --pair-qr` |
-
-### Как это работает
-
-1. `adb start-server`
-2. для каждого **USB**-сериала → `ip route` внутри устройства → берём IP с `wlan0`
-3. `adb tcpip 5555` → `adb connect <ip>:5555`
-4. fallback: если устройств не видно — пробуем шлюз хоста (кейс хотспота)
-5. `scrcpy -s <serial>` параллельно, по процессу и логу на каждый target
 
 ### Если что-то не так
 
 | Симптом | Что делать |
 |---|---|
-| `insufficient permissions for device` (Linux) | `sudo usermod -aG plugdev $USER`, перезайти |
-| `device unauthorized` | разблокируй телефон, нажми *Разрешить* |
-| `Connection refused` на `:5555` | ПК и телефон в разных подсетях |
-| `scrcpy: unrecognized option` | старая версия; используй статическую сборку |
-| Окно есть, но чёрное | закрой игры/камеру на телефоне |
-| `session died` при запуске | смотри путь к логу, который вывелся выше |
-| **`Alt+H` и прочие не работают** | используй `Alt`, а не `Ctrl`; убедись, что окно в фокусе |
-| **Звук не работает** | нужен Android 11+; на Android 11 разблокируй экран |
-| **QR-спаривание висит** | mDNS блокируется; используй USB |
+| **Телефон не найден** | Запусти `scrcpy-multi --doctor`. Разблокируй телефон, нажми *Разрешить* на экране. |
+| **Кириллица не вводится** | `scrcpy` использует `uhid`. Нажми `Alt+K` в окне трансляции, чтобы открыть настройки физической клавиатуры на Android, и добавь русскую раскладку. |
+| **Задержка ввода по Wi-Fi** | Подключи ПК и телефон к сети 5 ГГц. Попробуй `--no-auto-bitrate` и вручную `SCRCPY_MAX_FPS=30`. |
+| `device unauthorized` | Разблокируй телефон, нажми *Разрешить* |
+| `Connection refused` на `:5555` | ПК и телефон в разных подсетях — подключись к хотспоту телефона |
+| `session died` при запуске | Смотри путь к логу (`/tmp/scrcpy-multi-N.log`) |
 
 ### Лицензия
 

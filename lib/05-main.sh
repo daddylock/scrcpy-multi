@@ -2,6 +2,11 @@
 main() {
     export AUTO_BITRATE="${AUTO_BITRATE:-1}"
 
+    # СНАЧАЛА грузим зависимости, чтобы TUI и все функции работали
+    need adb
+    ensure_scrcpy
+    adb start-server &>/dev/null || true
+
     if [[ $# -eq 0 ]]; then
         do_tui
         exit $EXIT_OK
@@ -70,11 +75,11 @@ main() {
         --monitor)    do_monitor; exit $EXIT_OK ;;
         --clean)      do_clean; exit $EXIT_OK ;;
         --tui)        do_tui; exit $EXIT_OK ;;
-        --forget)     need adb; do_forget; exit $EXIT_OK ;;
+        --forget)     do_forget; exit $EXIT_OK ;;
         --purge-deps) do_purge_deps; exit $EXIT_OK ;;
-        --pair)       need adb; adb start-server &>/dev/null || true; do_pair; exit $EXIT_OK ;;
-        --pair-qr)    need adb; do_pair_qr; exit $EXIT_OK ;;
-        --connect)    shift; need adb; do_connect "${1:-}"; exit $EXIT_OK ;;
+        --pair)       do_pair; exit $EXIT_OK ;;
+        --pair-qr)    do_pair_qr; exit $EXIT_OK ;;
+        --connect)    shift; do_connect "${1:-}"; exit $EXIT_OK ;;
         --logs)       shift; do_logs "${1:-}"; exit $EXIT_OK ;;
         --watch)      shift; do_watch "${1:-3}"; exit $EXIT_OK ;;
         --stop)
@@ -88,7 +93,6 @@ main() {
         *)  die "unknown flag: $1 (try --help)" $EXIT_ERR_DEP ;;
     esac
 
-    need adb; ensure_scrcpy; adb start-server &>/dev/null || true
     log "scanning devices"
     local -a targets=()
     while IFS= read -r line; do [[ -n "$line" ]] && targets+=("$line"); done < <(collect_targets) || true
