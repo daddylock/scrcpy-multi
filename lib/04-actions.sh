@@ -159,22 +159,14 @@ do_tui() {
     local stats_file="/tmp/scrcpy-multi-stats.tmp"
     local trap_cmd='kill "$MONITOR_PID" 2>/dev/null || true; rm -f "$stats_file"; clear; exit 0'
 
-    # Запускаем фоновый сборщик статистики
     ( while true; do do_status > "$stats_file" 2>/dev/null; sleep 2; done ) &
     MONITOR_PID=$!
-
     trap "$trap_cmd" INT TERM
 
     while true; do
         clear
         banner
-        
-        # Выводим статус (читаем из кэша)
-        if [[ -f "$stats_file" ]]; then
-            cat "$stats_file"
-        else
-            echo -e "${DIM}Loading stats...${R}\n"
-        fi
+        if [[ -f "$stats_file" ]]; then cat "$stats_file"; else echo -e "${DIM}Loading stats...${R}\n"; fi
 
         printf "%s────────────────────────────────────────────────────────%s\n" "$DIM" "$R"
         printf '  %s1)%s Start Mirroring\n' "$CYN" "$R"
@@ -187,10 +179,8 @@ do_tui() {
         printf '  %s8)%s Exit\n' "$CYN" "$R"
         printf '\n'
         
-        # Ждем ввода 1 секунду. Если таймаут (|| true) - цикл обновится.
         read -t 1 -n 1 -rp "Select option [1-8]: " choice || true
         if [[ -z "$choice" ]]; then continue; fi
-
         echo
 
         if [[ "$choice" =~ ^[1-6]$ ]]; then
@@ -204,30 +194,14 @@ do_tui() {
         fi
 
         case $choice in
-            1) 
-                # Сохраняем текущий trap и запускаем зеркало
-                launch_all "${TARGETS[@]}"
-                # launch_all сам восстановит trap
-                ;;
+            1) launch_all "${TARGETS[@]}" ;;
             2) do_screenshot "$HOME/Pictures"; read -rp "Press Enter..." || true;;
             3) do_paste_text; read -rp "Press Enter..." || true;;
             4) do_paste_clip; read -rp "Press Enter..." || true;;
-            5) 
-                read -rp "Path to local file: " fpath || true
-                if [[ -n "$fpath" ]]; then do_push_file "$fpath"; fi
-                read -rp "Press Enter..." || true
-                ;;
-            6) 
-                read -rp "Remote path (e.g., /sdcard/DCIM): " rpath || true
-                if [[ -n "$rpath" ]]; then do_pull_file "$rpath"; fi
-                read -rp "Press Enter..." || true
-                ;;
+            5) read -rp "Path to local file: " fpath || true; if [[ -n "$fpath" ]]; then do_push_file "$fpath"; fi; read -rp "Press Enter..." || true;;
+            6) read -rp "Remote path (e.g., /sdcard/DCIM): " rpath || true; if [[ -n "$rpath" ]]; then do_pull_file "$rpath"; fi; read -rp "Press Enter..." || true;;
             7) do_clean; read -rp "Press Enter..." || true;;
-            8) 
-                kill "$MONITOR_PID" 2>/dev/null || true
-                rm -f "$stats_file"
-                exit 0 
-                ;;
+            8) kill "$MONITOR_PID" 2>/dev/null || true; rm -f "$stats_file"; exit 0 ;;
             *) ;;
         esac
     done
@@ -239,10 +213,9 @@ launch_all() {
     TARGETS=("$@")
     ver=$(scrcpy_version)
 
-    local old_trap
-    old_trap=$(trap -p INT)
-
+    local old_trap; old_trap=$(trap -p INT)
     rm -f "$LOG_DIR/scrcpy-multi.pids"
+    
     for dev in "${TARGETS[@]}"; do
         i=$((i+1)); logf="$LOG_DIR/scrcpy-multi-$i.log"; : > "$logf"
         local -a extra=()
@@ -267,12 +240,44 @@ launch_all() {
     trap 'pkill -P $$ tail 2>/dev/null || true; if [[ -f "$LOG_DIR/scrcpy-multi.pids" ]]; then kill $(cat "$LOG_DIR/scrcpy-multi.pids" | awk "{print \$1}") 2>/dev/null || true; rm -f "$LOG_DIR/scrcpy-multi.pids"; fi; return 0' INT TERM
     wait
     
-    # Восстанавливаем trap TUI
-    if [[ -n "$old_trap" ]]; then
-        eval "$old_trap"
-    else
-        trap - INT TERM
-    fi
+    if [[ -n "$old_trap" ]]; then eval "$old_trap"; else trap - INT TERM; fi
+}
+
+# ВОЗВРАЩЕННЫЙ WATCH MODE
+do_watch() {
+    local interval=${1:-3}
+    need adb; ensure_scrcpy
+    declare -A active=(); local counter=0 w
+    trap 'printf "\n"; ok "watch stopped"; exit 0' INT TERM
+    log "watch mode — ${interval}s interval, ctrl-c to stop"; show_controls
+
+    while true; do
+        local -a current=() uniq=()
+        local s
+        for s in $(list_usb); do w=$(promote_usb "$s" 2>/dev/null) && current+=("$w"); done
+        while IFS= read -r w; do [[ -n "$w" ]] && current+=("$w"); done < <(list_wifi)
+
+        declare -A seen=()
+        for w in "${current[@]}"; do [[ -n "${seen[$w]:-}" ]] && continue; seen[$w]=1; uniq+=("$w"); done
+
+        for w in "${uniq[@]}"; do
+            if [[ -z "${active[$w]:-}" ]]; then
+                counter=$((counter+1)); ok "new device: $w  →  session $counter"
+                local logf="$LOG_DIR/scrcpy-multi-w$counter.log"; : > "$logf"
+                local -a extra=()
+                while IFS= read -r line; do [[ -n "$line" ]] && extra+=("$line"); done < <(build_scrcpy_flags "$w")
+                "$SCRCPY" -s "$w" --window-title "phone-$counter" ${extra[@]+"${extra[@]}"} >"$logf" 2>&1 &
+                active[$w]=$!
+            fi
+        done
+
+        for w in "${!active[@]}"; do
+            local found=0 t
+            for t in "${uniq[@]}"; do [[ "$t" == "$w" ]] && { found=1; break; }; done
+            if (( found == 0 )); then warn "gone: $w"; unset "active[$w]"; fi
+        done
+        sleep "$interval"
+    done
 }
 
 apply_grid() {
@@ -287,7 +292,6 @@ apply_grid() {
     for dev in "${TARGETS[@]}"; do wmctrl -r "phone-$((i+1))" -e "0,$(( (i%cols)*w )),$(( (i/cols)*h )),$w,$h" 2>/dev/null || true; i=$((i+1)); done
 }
 
-do_watch() { log "watch mode not fully ported to TUI, but works via bash"; }
 do_pair() { log "manual pairing"; adb pair; }
 do_pair_qr() { die "QR not ported" $EXIT_ERR_DEP; }
 do_connect() { adb connect "$1"; }
